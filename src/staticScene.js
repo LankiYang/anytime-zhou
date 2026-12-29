@@ -58,16 +58,19 @@ export function spatialSectors(root, cellSize = 180) {
   }
   let lastX = NaN
   let lastZ = NaN
+  let revision = 0
   function update(p) {
     if (Number.isFinite(lastX) && (p.x - lastX) ** 2 + (p.z - lastZ) ** 2 < 9) return
     lastX = p.x
     lastZ = p.z
     for (let i = 0; i < sectors.length; i++) {
       const s = sectors[i]
-      s.group.visible = (s.cx - p.x) ** 2 + (s.cz - p.z) ** 2 < s.limit2
+      const visible = (s.cx - p.x) ** 2 + (s.cz - p.z) ** 2 < s.limit2
+      if (s.group.visible !== visible) revision++
+      s.group.visible = visible
     }
   }
-  return { add, finish, update }
+  return { add, finish, update, get revision() { return revision } }
 }
 
 // A player moving at most 'margin' metres cannot cross any visibility
@@ -203,8 +206,16 @@ export function batchCells(cells, target, cadence = 1) {
 // stay with the LOD controller, and the target only holds reusable GPU buffers.
 export function terrainBatches(target) {
   const buckets = new Map()
-  function append(cell, changed) {
-    if (!cell.count) return
+  const previous = new WeakMap()
+  function find(cell) {
+    // LOD changes are infrequent. Reuse a group only while all render
+    // state still matches, avoiding a key allocation for every tree cell.
+    const old = previous.get(cell)
+    const mesh = old?.mesh
+    if (mesh && mesh.geometry === cell.geometry && mesh.material === cell.material &&
+        mesh.layers.mask === cell.layers.mask && mesh.castShadow === cell.castShadow &&
+        mesh.receiveShadow === cell.receiveShadow && !!mesh.instanceColor === !!cell.instanceColor &&
+        mesh.renderOrder === cell.renderOrder) return old
     const key = [cell.geometry.id, cell.material.id, cell.layers.mask, cell.castShadow,
       cell.receiveShadow, !!cell.instanceColor, cell.renderOrder].join('/')
     let group = buckets.get(key)
@@ -212,6 +223,12 @@ export function terrainBatches(target) {
       group = { parts: [], used: 0, count: 0, start: -1 }
       buckets.set(key, group)
     }
+    previous.set(cell, group)
+    return group
+  }
+  function append(cell, changed) {
+    if (!cell.count) return
+    const group = find(cell)
     if (group.start < 0 && (changed || group.parts[group.used] !== cell)) group.start = group.used
     group.parts[group.used++] = cell
     group.count += cell.count

@@ -501,7 +501,8 @@ export function expand(scene, arch, props, add, solids, palette) {
     o.scale.z === 1
   const scratchSphere = new T.Sphere()
   const water = range.root.children.filter(o => o.userData.reflectionHeight)
-  const terrainCells = []
+  const terrainCells = [], activeTerrain = []
+  let nearRevision, farRevision
   const visibility = staticVisibility()
   visibility.add(range.floor)
   visibility.add(range.walls)
@@ -596,8 +597,16 @@ export function expand(scene, arch, props, add, solids, palette) {
     visibility.begin(camera, frustum, tide)
     submitCells(camera, frustum, visibility, ranges.revision, previousQuality)
     if (props.visible) for (const prop of propsList) submitOutside(prop, !prop.parent, false)
-    for (const { part, sector, merge } of terrainCells) {
-      if (!part.visible || !sector.visible) continue
+    // Sector membership only changes across a range boundary. Preserve
+    // the source order so the existing instance buffers remain reusable.
+    if (nearRevision !== nearSectors.revision || farRevision !== farSectors.revision) {
+      nearRevision = nearSectors.revision
+      farRevision = farSectors.revision
+      activeTerrain.length = 0
+      for (const entry of terrainCells) if (entry.sector.visible) activeTerrain.push(entry)
+    }
+    for (const { part, merge } of activeTerrain) {
+      if (!part.visible) continue
       if (part.isGroup) {
         for (const cell of part.children) submitOutside(cell, merge, true)
       } else submitOutside(part, merge, true)

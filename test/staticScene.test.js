@@ -78,11 +78,16 @@ test('spatialSectors 分区冻结静态子节点并按距离 conservative 显隐
   sectors.update({ x: 0, z: 0 })
   assert.equal(near.parent.visible, true)
   assert.equal(far.parent.visible, false)
+  const first = sectors.revision
   // Small move below 3m gate keeps cached visibility.
   sectors.update({ x: 1, z: 1 })
   assert.equal(near.parent.visible, true)
   assert.equal(far.parent.visible, false)
+  assert.equal(sectors.revision, first)
+  sectors.update({ x: 8, z: 8 })
+  assert.equal(sectors.revision, first)
   sectors.update({ x: 400, z: 400 })
+  assert.ok(sectors.revision > first)
   assert.equal(near.parent.visible, false)
   assert.equal(far.parent.visible, true)
 })
