@@ -92,7 +92,8 @@ function selectInventory(m, q, index) {
   m.item = item
   m.band = bandOf(item, q.layout.stash[index].condition)
   const best = offersFor(m, item).find((row) => row.band === m.band)?.price
-  m.price = String(best ?? priceRange(item).suggested)
+  const { suggested } = priceRange(item, q.layout.stash[index].condition)
+  m.price = String(Math.min(best ?? suggested, suggested))
 }
 export function acceptMarket(m, data, changed) {
   const snapshot = data.market

@@ -144,7 +144,7 @@ try {
   await seller.locator('[data-lobby=inspect][data-index="' + index + '"]').click()
   await click(seller, 'consign')
   await seller.locator('[name=mxPrice]').fill('1800')
-  await seller.locator('.mx-total').filter({ hasText: '1,566' }).waitFor()
+  await seller.locator('.mx-total').filter({ hasText: '1,674' }).waitFor()
   await shot(seller, '01-list')
   await mx(seller, 'list')
   await dialog(seller).waitFor()
@@ -155,7 +155,7 @@ try {
   await list(seller, index, 2200)
   await list(seller, index, 1200)
   await list(seller, index, 1600)
-  await cash(seller, '9,736')
+  await cash(seller, '9,824')
   await shot(seller, '03-orders')
   await mx(seller, 'cancel')
   assert.equal((await submit(seller)).body.receipt.kind, 'cancel')
@@ -232,15 +232,15 @@ try {
   await shot(retry, '11-recent')
   console.log('付款成功后丢失 HTTP 回包，原请求重发未二次扣款')
   await seller.goto(host.origin)
-  await cash(seller, '13,156')
+  await cash(seller, '13,434')
   await click(seller, 'market')
   await mx(seller, 'tab', 'history')
   await seller.locator('.mx-columns').filter({ hasText: '售出' }).first().waitFor()
   assert.equal(await seller.locator('.mx-columns').filter({ hasText: '售出' }).count(), 2)
   await shot(seller, '06-ledger')
   await seller.reload()
-  await cash(seller, '13,156')
-  console.log('卖家到账 13,156，刷新不重复')
+  await cash(seller, '13,434')
+  console.log('卖家到账 13,434，刷新不重复')
 
   // Continue with a fresh pair of unbound test copies. Both checkout paths
   // must consume the original live orders instead of generating substitutes.
@@ -275,7 +275,7 @@ try {
   const draftLine = seller.locator('.ft-lines [data-key=vest]')
   await draftLine.waitFor()
   const savedLine = await draftLine.textContent()
-  await seller.locator('.ft-bank').filter({ hasText: '13,056' }).waitFor()
+  await seller.locator('.ft-bank').filter({ hasText: '13,367' }).waitFor()
   const kit = winner.p
   const fitClick = (key) =>
     kit
@@ -300,12 +300,15 @@ try {
   verifyKit(kitResult)
   assert.equal(kitResult.profile?.gearUids.vest, vestUid, kitResult.error)
   assert.equal(kitResult.profile.credits, 6700)
-  await seller.locator('.ft-bank').filter({ hasText: '14,406' }).waitFor()
+  await seller.locator('.ft-bank').filter({ hasText: '14,792' }).waitFor()
   assert.equal(await draftLine.textContent(), savedLine)
   await seller.goto('about:blank')
   console.log('卖家编辑中的配装草稿和确认明细在寄售到账后保持不变')
   console.log('配装台按 1,500 成交，实际收到卖家托管的原编号物资')
 
+  // These sessions remain available to the server, but have no further
+  // UI work. Stop rendering finished workbenches on shared CI GPUs.
+  await kit.goto('about:blank')
   await retry.reload()
   await click(retry, 'stash')
   await retry.locator('[data-lobby=inspect][data-index="' + (parent.stash.length - 1) + '"]').click()
@@ -328,9 +331,10 @@ try {
   await retry.locator('.ws-overview [data-part=optic].filled').waitFor()
   await click(retry, 'editBack')
   await retry.locator('.wh-drawer').waitFor()
+  await retry.goto('about:blank')
   await seller.goto(host.origin)
-  // 1,500 - 45 - 150, and 1,810 - 55 - 181.
-  await cash(seller, '16,035')
+  // 1,500 - 30 - 75, and 1,810 - 37 - 91.
+  await cash(seller, '16,511')
   await click(seller, 'market')
   await mx(seller, 'tab', 'history')
   await seller.locator('.mx-columns').filter({ hasText: '售出' }).nth(3).waitFor()
@@ -354,8 +358,8 @@ try {
   assert.equal(audit.sold, 4)
   assert.equal(audit.open, 2)
   assert.equal(audit.pending, 0)
-  assert.equal(audit.listing, 364)
-  assert.equal(audit.commission, 711)
+  assert.equal(audit.listing, 243)
+  assert.equal(audit.commission, 356)
   await writeFile(join(shots, 'reconciliation.json'), JSON.stringify(audit, null, 2) + '\n')
   const other = await seller.context().newPage()
   await other.goto(host.origin)
@@ -364,8 +368,9 @@ try {
   await seller.locator('[data-lobby=showLogin]').waitFor()
   assert.equal(await seller.locator('.mx-ledger').count(), 0)
   await other.close()
+  await seller.goto('about:blank')
   console.log('手机账单和撤回按钮无横向溢出。其他标签退出后旧页面清除账单')
-  console.log('单件补购成交，原件随组合入库。卖家累计 4 笔到账，最终余额 16,035')
+  console.log('单件补购成交，原件随组合入库。卖家累计 4 笔到账，最终余额 16,511')
   const vendor = await create('云栖')
   const supplier = openProfiles(database)
   const supplies = supplier.visit(vendor.id, (q) => {

@@ -11,7 +11,7 @@ import { WebSocket } from 'ws'
 import { openWeb } from '../server/web.js'
 import { openProfiles } from '../server/profiles.js'
 import { deposit } from '../src/cargo.js'
-import { selectLots } from '../src/application/tradeRules.js'
+import { policy, selectLots } from '../src/application/tradeRules.js'
 import { connectRoom } from '../src/adapters/roomClient.js'
 
 const settings = { capacity: 2, spread: false, patrols: false }
@@ -409,7 +409,7 @@ test('交易行使用真实会话，拒绝跨账号和准备后交易，原请�
     item: 'cell',
     index: profile.stash.length - 1,
     price: 2000,
-    policy: 1,
+    policy: policy.version,
     requestId: randomUUID().replaceAll('-', ''),
     revision,
   }
@@ -439,7 +439,7 @@ test('交易行使用真实会话，拒绝跨账号和准备后交易，原请�
   await restart()
   assert.equal((await call(b, 'trade', order)).receipt.replayed, true)
   const seller = await call(a, 'state')
-  assert.equal(seller.profile.credits, profile.credits + 1740)
+  assert.equal(seller.profile.credits, profile.credits + 1860)
   assert.equal((await call(a, 'state')).revision, seller.revision)
   assert.equal((await call(a, 'market')).market.orders.length, 0)
 })
@@ -507,7 +507,7 @@ test('双方排队期间可以完成寄售和购买，取消后旧订单不得�
   const first = await call(seller, 'create', { ...solo, revision })
   const second = await call(buyer, 'create', { ...solo, revision: buyer.revision })
   const listing = {
-    kind: 'list', item: 'cell', index: profile.stash.length - 1, price: 2000, policy: 1,
+    kind: 'list', item: 'cell', index: profile.stash.length - 1, price: 2000, policy: policy.version,
     requestId: randomUUID().replaceAll('-', ''), revision, stamp: first.room.stamp,
   }
   const listed = await call(seller, 'trade', listing)
@@ -523,7 +523,7 @@ test('双方排队期间可以完成寄售和购买，取消后旧订单不得�
   assert.deepEqual(paid.profile.gearUids, buyer.profile.gearUids)
   assert.equal((await call(buyer, 'trade', buy)).receipt.replayed, true)
   const sellerState = await call(seller, 'state')
-  assert.equal(sellerState.profile.credits, profile.credits + 1740)
+  assert.equal(sellerState.profile.credits, profile.credits + 1860)
   await call(buyer, 'leave', { stamp: second.room.stamp })
   await call(buyer, 'create', { ...solo, revision: paid.revision })
   await call(buyer, 'trade', buy, 409)

@@ -179,7 +179,7 @@ export function available(q, id) {
   return copy.sort((a, b) => b.life - a.life || Number(b.bound) - Number(a.bound))
 }
 export const refreshCost = (k, t, n) =>
-  wearSlots.includes(k) ? Math.ceil((parts[gearId(k, t)]?.value || 0) * (100 - n) * 0.004) : 0
+  wearSlots.includes(k) ? Math.ceil((parts[gearId(k, t)]?.value || 0) * (100 - n) * 0.0016) : 0
 
 // A direct selection previews that copy as it is stored. In contrast, an
 // imported template explicitly specifies every desired slot.

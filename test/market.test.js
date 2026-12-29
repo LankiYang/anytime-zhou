@@ -90,6 +90,29 @@ function fixture(t) {
   }
 }
 
+test('费率升级保留旧单托管费用，重启成交按原账单入账，旧费率不能再挂新单', (t) => {
+  const { list, sql, visit, restart, buy, send, path, now, add } = fixture(t)
+  const { receipt } = list(a, 2000)
+  assert.equal(receipt.listing, 40)
+  assert.equal(receipt.fee, 100)
+  // Reproduce an order already escrowed by v1 (3% listing, 10% sale)
+  // together with its matching listing event and seller balance.
+  sql.prepare('UPDATE market_orders SET policy=1, listing=60, fee=200 WHERE seq=?').run(receipt.order)
+  sql.prepare("UPDATE market_events SET delta=-60 WHERE kind='listed' AND order_id=?").run(receipt.order)
+  visit(a, p => { p.credits -= 20 })
+  restart()
+  assert.equal(send(b, buy(b)).receipt.total, 2000)
+  restart()
+  assert.equal(visit(a).profile.credits, 11740)
+  const report = auditMarket(path, now())
+  assert.ok(report.ok)
+  assert.equal(report.commission, 200)
+  const { profile, revision } = add(a)
+  const stale = request('list', revision, { item: 'cell', index: profile.stash.length - 1, price: 2000, policy: 1 })
+  assert.throws(() => send(a, stale), /寄售规则已更新/)
+  assert.equal(visit(a).profile.credits, 11740)
+})
+
 test('交易行补给只有一个条目，同价优先玩家，主动选定的货源与确认金额不随刷新变化', (t) => {
   const { visit, quote, list, send } = fixture(t)
   const data = visit(b)
@@ -144,7 +167,7 @@ test('目录与规则对齐，价格、费用和实物成色均有明确定义',
       const { listing, fee, payout, net } = saleTerms(id, price)
       assert.equal(payout + fee, price)
       assert.equal(net + listing, payout)
-      assert.ok(net > 0)
+      assert.ok(net > lootCatalog.byId[id].value)
     }
   }
   assert.deepEqual(
@@ -176,8 +199,8 @@ test('两人同看一份库存，先成交者获得原编号和真实耐久，�
   const id = 'modvest1'
   const uid = token()
   const { receipt, data } = list(a, 1600, id, { uid, condition: 83 })
-  assert.equal(receipt.listing, 48)
-  assert.equal(visit(a).profile.credits, 9952)
+  assert.equal(receipt.listing, 32)
+  assert.equal(visit(a).profile.credits, 9968)
   assert.equal(quote(a, id, 'used').book.lots.length, 0)
   assert.equal(quote(b, id, 'new').book.lots.length, 0)
   const publicView = quote(b, id, 'used')
@@ -197,12 +220,12 @@ test('两人同看一份库存，先成交者获得原编号和真实耐久，�
   assert.equal(sql.prepare('SELECT delivered FROM market_orders').get().delivered, null)
   restart()
   const seller = visit(a)
-  assert.equal(seller.profile.credits, 11392)
+  assert.equal(seller.profile.credits, 11488)
   assert.deepEqual(
     quote(a).history.map(({ kind, delta }) => [kind, delta]),
     [
-      ['sold', 1440],
-      ['listed', -48],
+      ['sold', 1520],
+      ['listed', -32],
     ],
   )
   assert.equal(seller.profile.credits + won.profile.credits + receipt.fee + receipt.listing, 20000)
@@ -214,7 +237,7 @@ test('两人同看一份库存，先成交者获得原编号和真实耐久，�
   const relist = request('list', won.revision, {
     item: id,
     index: won.profile.stash.length - 1,
-    policy: 1,
+    policy: policy.version,
     price: 1600,
   })
   assert.throws(() => send(b, relist), /绑定/)
@@ -252,8 +275,8 @@ test('相同时间按序号成交，跨价购买按实付汇总，禁止指定�
   const done = send(b, buy(b, 3))
   assert.equal(done.profile.credits, 4400)
   assert.equal(done.profile.stash.filter((id) => id === 'cell').length, 4)
-  assert.equal(visit(c).profile.credits, 10000 - 54 + 1620)
-  assert.equal(visit(a).profile.credits, 10000 - 60 - 54 + 1800 + 1620)
+  assert.equal(visit(c).profile.credits, 10000 - 36 + 1710)
+  assert.equal(visit(a).profile.credits, 10000 - 40 - 36 + 1900 + 1710)
 })
 
 test('新低价、同价替换、仓库版本变更一律拒绝旧报价，未确认前不扣款', (t) => {
@@ -296,7 +319,7 @@ test('精确到期边界，逾期自动退原件，撤回与满仓转收件都�
   assert.equal(quote(b, 'modvest1', 'worn').book.lots.length, 0)
   restart()
   const { profile } = visit(a)
-  assert.equal(profile.credits, 10000 - 48 - 60)
+  assert.equal(profile.credits, 10000 - 32 - 40)
   assert.equal(profile.inbox.length, 1)
   assert.equal(profile.inbox[0].condition, 45)
   assert.equal(profile.inbox[0].uid, uid)
@@ -313,7 +336,7 @@ test('注入写入中断，托管、买家入库、订单、重试凭证和卖�
     item: 'cell',
     index: before.profile.stash.length - 1,
     price: 2000,
-    policy: 1,
+    policy: policy.version,
   })
   const interrupt = () =>
     sql.exec(`CREATE TRIGGER trip BEFORE UPDATE ON room_profiles
@@ -341,14 +364,14 @@ test('注入写入中断，托管、买家入库、订单、重试凭证和卖�
   assert.equal(sql.prepare('SELECT delivered FROM market_orders').get().delivered, null)
   resume()
   restart()
-  assert.equal(visit(a).profile.credits, 11740)
+  assert.equal(visit(a).profile.credits, 11860)
   assert.equal(quote(a).history.length, 2)
 })
 
 test('余额与仓位不足、绑定物品、特殊物品、锁定和套件都不会产生半笔委托', (t) => {
   const { list, add, send, visit, buy, quote } = fixture(t)
   const post = (index, item, price) =>
-    send(a, request('list', visit(a).revision, { index, item, price, policy: 1 }))
+    send(a, request('list', visit(a).revision, { index, item, price, policy: policy.version }))
   assert.throws(() => post(0, 'aid', 1500), /绑定/)
   for (const [id, meta, pattern] of [
     ['cell', { locked: true }, /锁定/],
@@ -363,7 +386,7 @@ test('余额与仓位不足、绑定物品、特殊物品、锁定和套件都�
   const q = add(a)
   const i = q.profile.stash.length - 1
   assert.throws(() => post(i, 'cell', 1), /寄售价/)
-  visit(a, (p) => (p.credits = 59))
+  visit(a, (p) => (p.credits = 39))
   assert.throws(() => post(i, 'cell', 2000), /上架费/)
   visit(a, (p) => (p.credits = 10000))
   list(a)
@@ -413,13 +436,13 @@ test('卖家已入场时成交，房间持有档案，买家仍能结账，房�
   const accepted = send(b, buy(b))
   assert.equal(accepted.profile.credits, 8000)
   assert.equal(sql.prepare('SELECT delivered FROM market_orders').get().delivered, null)
-  assert.equal(p.credits, 9940)
+  assert.equal(p.credits, 9960)
   assert.throws(() => visit(a), /正在其他房间/)
   p.credits += 777
   p.runs++
   delete p.pending
   assert.equal(room.commit(a, p), true)
-  assert.equal(visit(a).profile.credits, 11740 + 777)
+  assert.equal(visit(a).profile.credits, 11860 + 777)
   assert.equal(visit(a).profile.runs, 1)
 })
 
@@ -518,8 +541,8 @@ test('整套补购混用两名卖家和系统补给，保留实际耐久、实�
   )
   assert.ok(profile.layout.prepared.every((i) => i.bound))
   assert.equal(quote(b).history.length, 3)
-  assert.equal(visit(c).profile.credits, 10000 - 39 + 1170)
-  assert.equal(visit(a).profile.credits, 10000 - 45 - 42 - 45 + 1350 + 1260)
+  assert.equal(visit(c).profile.credits, 10000 - 26 + 1235)
+  assert.equal(visit(a).profile.credits, 10000 - 30 - 28 - 30 + 1425 + 1330)
   assert.deepEqual(
     quote(a).orders.map((o) => o.order),
     [expensive.order],
@@ -770,9 +793,9 @@ test('只读对账包含待支付货款，不触发领取，并能识别单笔�
   assert.equal(pending.ok, true)
   assert.equal(pending.open, 1)
   assert.equal(pending.due, 1)
-  assert.equal(pending.pending, 1800)
-  assert.equal(pending.commission, 200)
-  assert.equal(pending.listing, 120)
+  assert.equal(pending.pending, 1900)
+  assert.equal(pending.commission, 100)
+  assert.equal(pending.listing, 80)
   assert.equal(pending.events, 3)
   assert.deepEqual(auditMarket(path, now()), pending)
   advance(day)
@@ -815,8 +838,8 @@ test('补购回包丢失后重连只返回一次成交，订单、手续费和�
   assert.throws(() => act('kit', { ...cmd, cost: 1400 }), /编号已使用/)
   assert.throws(() => act('workshop', cmd), /编号已使用/)
   assert.equal(quote(b).history.length, 1)
-  assert.equal(visit(a).profile.credits, 10000 - 45 + 1350)
-  assert.equal(visit(a).profile.credits, 10000 - 45 + 1350)
+  assert.equal(visit(a).profile.credits, 10000 - 30 + 1425)
+  assert.equal(visit(a).profile.credits, 10000 - 30 + 1425)
   assert.equal(sql.prepare('SELECT count(*) n FROM market_events').get().n, 3)
   assert.equal(auditMarket(path, now()).ok, true)
 })
@@ -956,7 +979,7 @@ test('在线维护即时阻止新挂单、直购和混合补购，仍可收款�
   assert.equal(send(c, first).receipt.replayed, true)
   assert.deepEqual(visit(b), before)
   assert.deepEqual(visit(c), source)
-  assert.equal(auditMarket(path, now()).pending, 1620)
+  assert.equal(auditMarket(path, now()).pending, 1710)
   const paid = visit(a)
   assert.equal(auditMarket(path, now()).pending, 0)
   const back = send(a, request('cancel', paid.revision, { order: second.receipt.order }))

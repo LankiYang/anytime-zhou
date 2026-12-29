@@ -11,7 +11,7 @@ import {
   weapons,
   zones,
 } from '../tools/balance/combat.mjs'
-import { duels, economy, supply } from '../tools/balance/audit.mjs'
+import { duels, economy, pricing, supply } from '../tools/balance/audit.mjs'
 import { armorBonus } from '../src/kitCatalog.js'
 import { losses } from '../src/simulation/protection.js'
 import { gameImpact } from '../src/simulation/fieldEffects.js'
@@ -19,6 +19,16 @@ import { resolveContact } from '../src/simulation/room/contest.js'
 import { characterOf } from '../src/content/characters.js'
 
 const starter = { weapon: 1 }
+
+test('最低寄售净额不低于回收价，参考价不高于供应商，维修不贵于回收后重购', () => {
+  const { totals, repair } = pricing()
+  assert.ok(totals.tradable >= 229 && totals.withSupplier > 0)
+  assert.equal(totals.belowRecycle, 0)
+  assert.equal(totals.aboveSupplier, 0)
+  assert.equal(repair.comparisons, 600)
+  assert.equal(repair.moreAtZero, 0)
+  assert.equal(repair.moreAtHalf, 0)
+})
 
 test('离线评估所用的现行伤害与房间逐发结算一致，含混合部位与残甲', () => {
   for (const { gear } of weapons)

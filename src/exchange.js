@@ -2,6 +2,7 @@
 // for a given period can be reproduced after a reload without a network clock.
 import {
   blockedReason,
+  conditionDiscount,
   conditions,
   hasConditions,
   historyLimit,
@@ -47,7 +48,7 @@ export function marketQuote(q, id, condition = 100) {
   // Price reductions stay below the cost of restoring the same durability.
   // Even a damaged copy always costs more than its fixed recycling value.
   const base = items[id][1],
-    discount = Math.floor(base * (100 - condition) * 0.0035),
+    discount = conditionDiscount(base, condition),
     open = opening(id, period) - discount
   let taken = q.exchange?.round === period ? (q.exchange.purchased?.[key] ?? 0) : 0
   const asks = [0, 0.025, 0.055, 0.09, 0.13].map((premium, i) => {

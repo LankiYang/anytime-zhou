@@ -21,22 +21,29 @@ export function blockedReason(q, i) {
   return ''
 }
 
-// Live policy v1. Store the calculated amounts and expiry on every order so
+// Live policy v2. Store the calculated amounts and expiry on every order so
 // future tuning cannot change what an existing seller agreed to pay.
 export const policy = Object.freeze({
-  version: 1,
+  version: 2,
   durationHours: 24,
-  listingPercent: 3,
-  commissionPercent: 10,
+  listingPercent: 2,
+  commissionPercent: 5,
   maxPurchase: 20,
 })
-export function priceRange(id) {
+// Both markets use the same wear discount. It remains smaller than
+// restoring that amount of durability at the workshop.
+export const conditionDiscount = (value, life) => Math.floor(value * (100 - life) * 0.0014)
+export function priceRange(id, life = 100) {
   if (!tradeable(id)) return null
   const value = lootCatalog.byId[id].value
+  const min = Math.ceil((value * 108) / 100)
+  const supplier = lootCatalog.prices[id]
+  const wear = hasConditions(id) ? conditionDiscount(value, life) : 0
+  const ask = Math.ceil(value * 117 / 100) - wear
   return {
-    min: Math.ceil((value * 108) / 100),
+    min,
     max: Math.floor((value * 180) / 100),
-    suggested: Math.ceil((value * 125) / 100),
+    suggested: Math.max(min, supplier ? Math.min(ask, Math.floor(supplier * 0.99)) : ask),
     step: Math.max(1, Math.round(value / 50)),
   }
 }

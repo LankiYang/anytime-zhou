@@ -268,7 +268,7 @@ test('头盔和护甲分三种成色，旧库存各自限量，按选定耐久�
   const quotes = [100, 85, 55].map((n) => buyQuote(q, id, 1, n))
   assert.deepEqual(
     quotes.map((v) => v.cost),
-    [9393, 9065, 8409],
+    [9393, 9262, 9000],
   )
   const before = reload(q)
   assert.equal(buyExchange(q, { ...quotes[2], condition: 85 }), false)
