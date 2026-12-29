@@ -1,3 +1,4 @@
+import { lootChoices } from './lootChoices.js'
 import { nextAward } from './raidGuide.js'
 import { ammunition, boxRounds } from '../content/ammunition.js'
 import { fitsAmmo } from '../simulation/ammo.js'
@@ -327,11 +328,25 @@ function selection(p, pick) {
   </div>`
 }
 
+function choiceCard({ type, id, index, inventory, cost, value, from, done }) {
+  const secure = type === 'secure'
+  const note = secure ? '失利仍保留' : from + ' 级 → ' + ammunition[id].level + ' 级弹'
+  const label = done ? (secure ? '已放入安全箱' : '已拆盒') : (secure ? '放入安全箱' : '拆盒并换弹')
+  return `<div class="rp-pickup" style="--tone:${tone(id)}">
+    <div>${art(id)}</div><div><b>${esc(byId[id].name)}</b>${price(value)}</div>
+    <small><span>${note}</span><span${cost > 0 ? ' class="rp-cost"' : ''}>${cost > 0 ? '撤离奖金 −' + num(cost) : '奖金不变'}</span></small>
+    <button class="rp-button" data-room-action="applyFind" data-action="${type}" data-at="${index}"
+      data-revision="${inventory}" data-cost="${cost}" ${done ? 'disabled' : ''} aria-label="${esc(byId[id].name)}　${label}">${label}</button>
+  </div>`
+}
+
 const searchPanel = (name, fallen) => `
   <h2>${icon('crate')} ${esc(name)} <small data-rp="progress"></small></h2>
   <div class="rp-scan" data-rp="scan"></div>
   <div class="rp-discovery" data-rp="discovery" hidden></div>
-  <div class="rp-box rp-scroll"><div class="${fallen ? 'rp-fallen' : 'sw-grid'}" style="--cols:4" data-rp="grid"></div></div>
+  <div class="rp-box rp-scroll"><div class="${fallen ? 'rp-fallen' : 'sw-grid'}" style="--cols:4" data-rp="grid"></div>
+    <div class="rp-after" data-rp="after" hidden></div>
+  </div>
   <div class="rp-source-foot">${action('close', '关闭容器')}${action('all', '全部收取', 'rp-go')}</div>`
 const atMap = ({ x, z }) => `left:${50 + x / 11}%;top:${50 + z / 11}%`
 function fieldMap(p) {
@@ -359,7 +374,7 @@ function fieldMap(p) {
 // not replace a button under a held pointer or reset scrolling.
 export function createPanels(root, { send, play, show: navigate, reconnect, abandon, lobby, again }) {
   let mode, snapshot, context, picked, request, batch, hint, revision, source, shown, closeQueued
-  let lastTap, gun, releaseInspector, discovery
+  let lastTap, gun, releaseInspector, discovery, emptied
   const packing = bindRaidPacking(root, {
     read: () => (mode === 'bag' && !request && !batch ? snapshot : null),
     issue,
@@ -473,9 +488,19 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
   }
   function consumeReceipt() {
     if (!request || snapshot.ack < request.seq) return
-    const { seq, type, destination, part, requestWorld } = request
+    const { seq, type, destination, part, requestWorld, choice } = request
     const code = snapshot.receipts.find((r) => r.seq === seq)?.code
     request = null
+    if (code !== 'ok') painted.delete('after')
+    if (code === 'ok' && (type === 'gather' || type === 'take') &&
+        snapshot.search?.id === source && !snapshot.search.total)
+      emptied = { source, inventory: snapshot.self.inventory, done: {} }
+    // Keep a completed option in place so that a second tap never lands on
+    // the other action. A separate bag change invalidates the suggestions.
+    if (code === 'ok' && choice && emptied && choice.inventory + 1 === snapshot.self.inventory) {
+      emptied.inventory = snapshot.self.inventory
+      emptied.done[choice.type] = { ...choice, done: true }
+    }
     if (batch) {
       if (code === 'ok') {
         batch.revision++
@@ -519,7 +544,8 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     const next = search?.id ?? 'map'
     if (source !== next) {
       source = next
-      discovery = null
+      discovery = emptied = null
+      painted.delete('after')
       $('source').classList.toggle('rp-spoils', !!search?.fallen)
       if (search) {
         const name =
@@ -587,6 +613,17 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
       })
       shown = items.length
       grid.style.setProperty('--rows', rows)
+    }
+    if (emptied && (total || emptied.inventory !== p.inventory)) emptied = null
+    if (emptied || painted.has('after')) {
+      const signature = emptied ? [p.inventory, p.kills, p.slot, p.ammoLevel, !!p.reload, !!p.heal, !!p.switching].join('/') : ''
+      render('after', signature, () => {
+        const current = emptied ? lootChoices(p) : []
+        const options = ['secure', 'use'].map(key => emptied?.done[key] || current.find(o => o.type === key)).filter(Boolean)
+        $('after').hidden = !options.length
+        grid.hidden = !!options.length
+        return options.length ? '<strong>随身物资</strong>' + options.map(choiceCard).join('') : ''
+      })
     }
     const all = button('all')
     all.disabled = !total || (!!request && !batch)
@@ -866,6 +903,19 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
       case 'ground': {
         const pile = nearbyGround()
         if (pile && !batch && !request) issue('open', { box: pile.id })
+        return
+      }
+      case 'applyFind': {
+        if (!emptied || request || batch || snapshot.search?.id !== emptied.source) return
+        const { action, at, revision, cost } = target.dataset
+        const option = lootChoices(snapshot.self).find(row => row.type === action && row.index === Number(at) &&
+          row.inventory === Number(revision) && row.cost === Number(cost))
+        if (!option) return notify(failures.stale, true)
+        const { type, index, inventory } = option
+        if (issue(type, { index, inventory, ...(type === 'use' && { key: 'bag' }) })) {
+          request.choice = option
+          target.disabled = true
+        }
         return
       }
       case 'all':

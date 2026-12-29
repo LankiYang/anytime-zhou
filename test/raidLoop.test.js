@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { lootChoices } from '../src/online/lootChoices.js'
 import { shortRaid, visible } from './fixtures/raidLoop.js'
 import { storeLoot, worth } from '../src/cargo.js'
 import { command, isCommand } from '../src/simulation/protocol.js'
@@ -313,4 +314,60 @@ test('路线跳过有条件的关闭出口，尊重手动路线、清除、训�
   p.haul.level = 0
   p.clock = 180
   assert.equal(guideExtraction({ p, power: -1 }), exit)
+})
+
+test('收空后先保护硬盘再拆弹，两次选项的代价与房间反馈逐项一致，报价不改库存', () => {
+  const { start, step } = shortRaid()
+  const a = start()
+  const { self } = supply(step, a)
+  const original = structuredClone(self)
+  const [safe, upgrade] = lootChoices(self)
+  assert.deepEqual(self, original)
+  assert.equal(safe.id, 'drive')
+  assert.equal(safe.value, 18600)
+  assert.equal(safe.cost, 0)
+  assert.equal(upgrade.id, 'ammo556_3')
+  assert.equal(upgrade.cost, 0)
+  const b = act(step, a, safe.type, { inventory: safe.inventory, index: safe.index }).self
+  assert.equal(b.haul.cash, self.haul.cash - safe.cost)
+  assert.deepEqual(b.secured, ['drive'])
+  const [use] = lootChoices(b)
+  assert.equal(use.cost, 900)
+  assert.equal(use.id, 'ammo556_3')
+  assert.equal(use.inventory, b.inventory)
+  assert.notEqual(use.index, upgrade.index)
+  act(step, a, 'use', { key: 'bag', index: upgrade.index, inventory: upgrade.inventory }, 'stale')
+  const c = act(step, a, 'use', { key: 'bag', index: use.index, inventory: use.inventory }).self
+  assert.ok(c.reload > 0)
+  assert.equal(c.haul.cash, b.haul.cash - use.cost)
+  assert.deepEqual(lootChoices(c), [])
+  step(180)
+  assert.equal(a.read().self.ammoLevel, 3)
+})
+
+test('拆弹导致合约和带出奖励同时失效时计入两笔，推荐不碰自带、锁定和不兼容物品', () => {
+  const { start, step } = shortRaid({ contents: ['ammo556_3', 'watch', 'cell'] })
+  const a = start()
+  const { self } = supply(step, a)
+  const [use] = lootChoices(self)
+  assert.equal(use.cost, 7400)
+  assert.equal(self.haul.cash, use.cost)
+  assert.equal(act(step, a, 'use', { key: 'bag', index: use.index, inventory: use.inventory }).self.haul.cash, 0)
+  for (const block of [{ reload: .1 }, { heal: .4 }, { switching: .3 }, { slot: 1 }, { ammoLevel: 3 }, { haul: undefined }])
+    assert.deepEqual(lootChoices({ ...self, ...block }), [])
+  for (const flag of ['brought', 'locked']) {
+    const blocked = structuredClone(self)
+    blocked.layout.bag[use.index][flag] = true
+    assert.deepEqual(lootChoices(blocked), [])
+  }
+  self.bag[use.index] = 'ammo9_3'
+  assert.deepEqual(lootChoices(self), [])
+})
+
+test('安全箱已满时不推荐保护，整箱只推荐当前武器适用的最高级弹药', () => {
+  const { start, step } = shortRaid({ contents: ['drive', 'ammo556_2', 'ammo556_3', 'ammo9_3'] })
+  const { self } = supply(step, start())
+  self.secured = Array(4).fill('drive')
+  self.layout.secured = Array.from({ length: 4 }, (_, i) => ({ zone: 'safe', x: i % 2, y: i >> 1, brought: true }))
+  assert.deepEqual(lootChoices(self).map(c => c.id), ['ammo556_3'])
 })

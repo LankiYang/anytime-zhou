@@ -933,8 +933,7 @@
   }
 }
 
-/* The server has revealed these slots. The best find remains visible while
-   the player packs it, even when the shared container is emptied. */
+/* Only highlight the best item still visible in the shared container. */
 #online-panel .rp-discovery:not([hidden]) {
   flex: none;
   display: flex;
