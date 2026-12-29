@@ -1,3 +1,4 @@
+import { loadPreparedAmmo } from '../simulation/ammo.js'
 import { deploy, checkpoint, settle } from '../rules.js'
 import { confirmReturn } from '../outpost.js'
 import { settleExchange } from '../exchange.js'
@@ -10,6 +11,8 @@ export function beginRun(profile, p, roomId = 'offline', map = currentMap) {
   if (p.runId) throw Error('请为每局创建独立角色实例')
   const runId = roomId + '/' + (profile.runs + 1)
   deploy(profile, p)
+  // Capture the complete repeatable packing list before opening any boxes.
+  loadPreparedAmmo(p)
   p.runId = runId
   Object.assign(profile.pending, { runId, mapId: map.id, mapVersion: map.version })
   return runId

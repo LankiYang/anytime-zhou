@@ -1,3 +1,4 @@
+import { armorRules } from './raidBalance.js'
 import { fireResponse } from './fireResponse.js'
 import { additions } from './armoryExpansion.js'
 const expansion = (slot) =>
@@ -184,4 +185,4 @@ export const curves = Object.freeze(
   ].map(Object.freeze),
 )
 export const maxGameRange = 120
-export const gameBalance = Object.freeze({ fireResponse, gameBases, sidearmBases, itemBonuses, moduleBonuses, curves, maxGameRange })
+export const gameBalance = Object.freeze({ armorRules, fireResponse, gameBases, sidearmBases, itemBonuses, moduleBonuses, curves, maxGameRange })

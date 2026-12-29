@@ -43,6 +43,7 @@ const own = [
   'dispatch',
   'escape',
   'precise',
+  'impact',
   'eliminated',
   'moduleOn',
   'shotsFired',
@@ -151,6 +152,7 @@ export function createField(raid, send, info) {
     const hardReset = reset || roundChanged
     visiblePlayers = snapshot.players
     if (hardReset) {
+      p.impactUntil = 0
       crouchedAtOpen = false
       visuals.length = 0
       peers.reset()
@@ -192,6 +194,7 @@ export function createField(raid, send, info) {
       if (self.heal && !last.heal && self.inventory !== last.inventory) sound.effect('heal')
       if (self.hitTick > last.hitTick) {
         p.hit = 0.19
+        p.impactUntil = raid.time + (self.eliminated ? 1.1 : 0.68)
         sound.effect(self.eliminated ? 'kill' : 'hit')
         if (self.eliminated && !arena) info('已击败干员，可搜索遗留背包')
       }

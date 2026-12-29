@@ -68,8 +68,9 @@ test('守卫阵亡只生成一个背包，装具、耐久、枪的配件及剩�
   const { state, team, guards } = setup()
   const g = guards.find(q => q.rank === 3)
   const shooter = { slot: 0, hits: 0, kills: 0, botKills: 0, x: g.x - 4, z: g.z }
-  resolveContact({ from: shooter, to: g, points: 10, armorPoints: 15 }, 1)
-  assert.ok(g.condition.helmet < 100 && g.condition.vest < 100)
+  resolveContact({ from: shooter, to: g, zone: 'body', points: 10, armorPoints: 15 }, 1)
+  assert.equal(g.condition.helmet ?? 100, 100)
+  assert.ok(g.condition.vest < 100)
   resolveContact({ from: shooter, to: g, points: 500, armorPoints: 0 }, 2)
   const drops = []
   team.collect(box => drops.push(box))

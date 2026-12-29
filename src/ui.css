@@ -273,6 +273,25 @@ kbd {
   color: #ff8859;
   font: 900 1.9rem Arial;
 }
+#impact {
+  position: absolute;
+  top: calc(50% + 1.7em);
+  left: calc(50% + 2.1em);
+  font-size: clamp(12px, 1vw, 16px);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px #00101e, 0 0 5px #00101e;
+  pointer-events: none;
+}
+#impact b {
+  font-size: 1.35em;
+}
+#impact small {
+  display: block;
+  color: #94e9ff;
+  font-size: 0.94em;
+}
 .marker {
   position: absolute;
   display: flex;

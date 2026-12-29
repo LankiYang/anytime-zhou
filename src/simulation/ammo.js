@@ -10,11 +10,11 @@ function readyBox(p, i) {
   return pos?.brought && !pos.locked
 }
 
-export function initAmmo(p, bonus) {
+export function initAmmo(p, bonus, level = 1) {
   p.rounds = {}
   p.magAmmo = {}
   for (const slot of ['weapon', 'secondary', 'sidearm']) {
-    const id = ammoFor(p.gear, slot)?.[0]
+    const id = ammoFor(p.gear, slot)?.[level - 1]
     if (!id) continue
     p.magAmmo[slot] = id
     p.rounds[id] ??= 90 + bonus
@@ -60,6 +60,23 @@ function nextAmmo(p) {
     if (p.rounds[id] || p.bag.some((v, j) => v === id && readyBox(p, j))) return id
     if (p.ammo && id === current) return
   }
+}
+
+// Display the same starting grade in the fitting room as at deployment.
+// Only the active gun changes. Secured and locked boxes always stay closed.
+export function firstGrade(gear, prepared, layout) {
+  const slot = gear.weapon ? 'weapon' : gear.secondary ? 'secondary' : 'sidearm'
+  const ids = ammoFor(gear, slot)
+  if (!ids) return 0
+  return ids.findLastIndex((id, i) => !i || prepared.some((v, j) => id === v && !layout?.[j]?.locked)) + 1
+}
+
+export function loadPreparedAmmo(p) {
+  if (!p.rounds || p.slot === 1 || p.ammoLevel > 1) return false
+  if (firstGrade(p.gear, p.bag, p.layout.bag) < 2) return false
+  // The ordinary reload path checks provenance and keeps the initial
+  // magazine's rounds in reserve. No rounds are granted or discarded.
+  return fillMagazine(p)
 }
 
 export function canReload(p) {

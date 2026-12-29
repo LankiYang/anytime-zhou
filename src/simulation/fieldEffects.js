@@ -91,14 +91,6 @@ export function gameImpact(stats, distance, zone) {
     armorPoints: Math.round(stats.armor * damageFactor(stats, distance)),
   }
 }
-export function losses(hp, armor, points, armorPoints = Math.ceil(points * 0.71), ammoLevel = 1) {
-  const armorLoss = Math.min(armor || 0, armorPoints)
-  // The fractional coverage of this hit scales mitigation. Higher armor
-  // damage must never make the other player's armor more protective.
-  const mitigation = ammoLevel === 3 ? 0.49 : ammoLevel === 2 ? 0.60 : 0.71
-  const block = armorPoints > 0 ? Math.min(points, Math.ceil((points * mitigation * armorLoss) / armorPoints)) : 0
-  return { healthLoss: Math.min(hp, Math.max(0, points - block)), armorLoss }
-}
 const point = (q, d) => ({
   x: q.origin.x + q.dir.x * d,
   y: q.origin.y + q.dir.y * d,
@@ -145,6 +137,7 @@ export function advanceTrace(q, targets, dt = STEP) {
       from,
       to: target,
       ammoLevel: q.ammoLevel,
+      gun: !!stats,
       zone,
       precise: zone === 'head',
       distance,

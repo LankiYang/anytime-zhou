@@ -161,7 +161,9 @@ test('受击后换枪不会二次扣甲，换上完整同级头盔只恢复该�
   const { p } = a
   const box = a.focus = loot()
   const max = p.maxArmor
-  resolveContact({ from: { x: 1, z: 0, hits: 0 }, to: p, points: 21, armorPoints: 16 }, 8)
+  resolveContact({ from: { x: 1, z: 0, hits: 0 }, to: p, zone: 'body', points: 21, armorPoints: 16 }, 8)
+  assert.equal(p.condition.helmet ?? 100, 100)
+  resolveContact({ from: { x: 1, z: 0, hits: 0 }, to: p, zone: 'head', points: 21, armorPoints: 16 }, 9)
   const before = armorBonus(p.gear, p.condition)
   assert.ok(before < max && p.condition.helmet < 100)
   const damaged = p.armor

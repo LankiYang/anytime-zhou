@@ -62,13 +62,14 @@ export function applyArenaLoadout(p, preset) {
   p.firedAt = 0
   p.hurtTick = 0
   p.hitTick = 0
+  p.impact = null
   p.fallTick = 0
   p.landedAt = 0
   p.glide = 0
   p.roll = 0
   p.strafe = 0
   p.height = p.height || 1.69
-  initAmmo(p, 120)
+  initAmmo(p, 120, Math.max(1, Math.ceil(gear.vest / 2)))
 }
 
 export function createArenaController({ config = {}, seed, roster, squads, state, onRoundReset }) {

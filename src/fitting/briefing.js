@@ -1,3 +1,4 @@
+import { firstGrade } from '../simulation/ammo.js'
 import { returnLabel } from '../online/lobbyText.js'
 import { characterOf } from '../content/characters.js'
 import { currency } from '../currency.js'
@@ -9,6 +10,7 @@ import { slotCount } from '../compartments.js'
 export function briefing(ctx) {
   const { q, report, value, weight, locked, zones } = ctx
   const actor = characterOf(q)
+  const grade = firstGrade(ctx.gear, ctx.carrier.prepared, ctx.carrier.layout.prepared)
   const slots = (list) => list.map((slot) => equipTile(slot, ctx)).join('')
   const cells = (d) => '余 ' + (slotCount(d) - occupied(d)) + ' 格'
   const hint = locked
@@ -23,7 +25,7 @@ export function briefing(ctx) {
     <section class="bf-side bf-right" aria-label="装备与补给">
       ${slots(['weapon', 'secondary', 'sidearm', 'melee'])}
       <div class="bf-supplies">
-       <button data-fit="supply" data-type="ammo">${icon('rounds')} 弹药配置</button>
+       <button data-fit="supply" data-type="ammo">${icon('rounds')} ${grade > 1 ? '首匣 ' + grade + ' 级弹' : '弹药配置'}</button>
        <button data-fit="supply" data-type="med">${icon('med')} 药品配置</button>
       </div>
       <button class="bf-pocket" data-fit="supply" data-type="all">口袋 ${cells(zones.pocket)}　·　安全箱 ${cells(zones.safe)}　›</button>

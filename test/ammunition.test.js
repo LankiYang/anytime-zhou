@@ -1,3 +1,4 @@
+import { losses } from '../src/simulation/protection.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ammoBoxes, ammunition, ammoFor } from '../src/content/ammunition.js'
@@ -6,7 +7,7 @@ import { lootCatalog } from '../src/content/loot.js'
 import { loadProfile } from '../src/application/profile.js'
 import { newPlayer } from '../src/simulation/player.js'
 import { canReload, fillMagazine, openAmmo, refreshAmmo } from '../src/simulation/ammo.js'
-import { losses, createTrace, advanceTrace } from '../src/simulation/fieldEffects.js'
+import { createTrace, advanceTrace } from '../src/simulation/fieldEffects.js'
 import { selectSlot } from '../src/simulation/weaponSlots.js'
 import { formatPlan, parsePlan } from '../src/loadouts.js'
 

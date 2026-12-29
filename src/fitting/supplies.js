@@ -65,7 +65,7 @@ export function supplies(ctx) {
   return `<div class="ft-issue">
    ${containers(ctx)}
    <section class="ft-shelf" aria-label="物资配置" data-fscroll="shelf-${ui.type}">
-    ${ui.type === 'ammo' ? `<section class="ft-ammo-note">${rows.length ? '每盒 ' + boxRounds + ' 发　·　等级越高，穿甲越强　·　换弹优先使用携带的高级弹' : '请先装备枪械，再选择适配弹药'}</section>` : ''}
+    ${ui.type === 'ammo' ? `<section class="ft-ammo-note">${rows.length ? '每盒 ' + boxRounds + ' 发　·　开局和换弹优先拆适配的高级弹，锁定和安全箱内的保留' : '请先装备枪械，再选择适配弹药'}</section>` : ''}
     ${rows
       .map(
         (group) => `<section>

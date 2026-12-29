@@ -149,6 +149,7 @@ export class HUD {
       'meds',
       'cross',
       'hit',
+      'impact',
       'damage',
       'threat',
       'hint',
@@ -556,6 +557,18 @@ export class HUD {
     if (p.hit) {
       setStyle(hit, 'color', p.eliminated ? '#ff534b' : p.precise ? '#ffcb59' : '#fff')
       setStyle(hit, 'transform', 'rotate(45deg) scale(' + (Math.round((1 + Math.max(0, p.hit - 0.09) * 4) * 100) / 100) + ')')
+    }
+    const confirmation = n.impact
+    const left = (p.impactUntil || 0) - this.raid.time
+    const showImpact = !!p.impact && left > 0
+    if (confirmation.hidden === showImpact) confirmation.hidden = !showImpact
+    if (showImpact) {
+      const { zone, healthLoss, armorLoss, broken } = p.impact
+      const label = p.eliminated ? (p.precise ? '爆头击败' : '击败') : p.precise ? '爆头' : zone === 'limb' ? '四肢' : '命中'
+      const armor = armorLoss ? '<small>' + (broken ? (p.precise ? '破盔' : '破甲') : '护甲') + ' −' + armorLoss + '</small>' : ''
+      setNode(confirmation, label + ' <b>' + healthLoss + '</b>' + armor)
+      setStyle(confirmation, 'color', p.eliminated ? '#ff867d' : p.precise ? '#ffda78' : '#fff')
+      setStyle(confirmation, 'opacity', String(Math.min(1, Math.round(left * 500) / 100)))
     }
     const dmgOp = Math.round(Math.max(0, Math.min(1, p.pain * 1.7 + Math.max(0, 25 - p.hp) * 0.012)) * 100) / 100
     setStyle(n.damage, 'opacity', String(dmgOp))

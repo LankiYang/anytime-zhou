@@ -1,5 +1,5 @@
-// Offline experiments only. Do not add an alternate ruleset to a live room.
-import { gameImpact, losses } from '../../src/simulation/fieldEffects.js'
+import { losses } from '../../src/simulation/protection.js'
+import { gameImpact } from '../../src/simulation/fieldEffects.js'
 import { gameStats } from '../../src/simulation/gameStats.js'
 import { cadence } from '../../src/action.js'
 import { armorBonus, levels, partName, primaryGroups } from '../../src/kitCatalog.js'
@@ -30,33 +30,6 @@ export function gunInfo(gear) {
   return { stats, ms: cadence(gear, false, slot) * 1000 }
 }
 
-// Rows: protection tier. Columns: grade 1, 2, 3. No extra damage to bare health.
-// Reduce durability and damage separately. 1 remaining point buys a fraction of a hit.
-export const mitigation = [
-  [0, 0, 0],
-  [0.58, 0.16, 0.04],
-  [0.63, 0.35, 0.09],
-  [0.74, 0.55, 0.14],
-  [0.81, 0.66, 0.29],
-  [0.89, 0.75, 0.43],
-  [0.9, 0.82, 0.54],
-]
-export const wear = [0.72, 1.02, 1.16]
-export const helmetWear = 0.5
-export const limbRatio = 0.52
-
-export function candidateHit(hp, remaining, tier, { points, armorPoints }, grade, zone) {
-  if (zone === 'limb' || !remaining || !tier || !armorPoints)
-    return { healthLoss: Math.min(hp, points), armorLoss: 0 }
-  const cost = Math.max(1, Math.round(armorPoints * wear[grade - 1] * (zone === 'head' ? helmetWear : 1)))
-  const armorLoss = Math.min(remaining, cost)
-  // An opening head hit should never waste a shot relative to center mass.
-  const ratio = mitigation[tier][grade - 1]
-  const fraction = zone === 'head' ? Math.min(0.35, 0.44 * ratio) : ratio
-  const blocked = Math.round((points * fraction * armorLoss) / cost)
-  return { healthLoss: Math.min(hp, points - blocked), armorLoss }
-}
-
 // Run identical, uninterrupted, fully connected shots. Time begins at first hit.
 // For magazines that cannot finish the series, don't pretend reloads are free.
 export function simulate({
@@ -67,15 +40,11 @@ export function simulate({
   vest = 4,
   helmet = vest,
   life = 100,
-  candidate = false,
   trace = false,
 }) {
   const { stats, ms } = gunInfo(gear)
   const sequence = patterns[pattern]
-  const model = candidate
-    ? { ...stats, regions: { ...stats.regions, limb: Math.round(stats.damage * limbRatio) } }
-    : stats
-  const hit = Object.fromEntries(zones.map((z) => [z, gameImpact(model, distance, z)]))
+  const hit = Object.fromEntries(zones.map((z) => [z, gameImpact(stats, distance, z)]))
   const condition = { vest: life, helmet: life }
   const pools = { head: armorBonus({ helmet }, condition), body: armorBonus({ vest }, condition), limb: 0 }
   let total = pools.head + pools.body
@@ -87,10 +56,9 @@ export function simulate({
     const zone = sequence[pattern === 'opening' ? Math.min(count, 1) : count % sequence.length]
     const impact = hit[zone]
     if (!impact.points || count >= 100) throw Error('射程或伤害异常')
-    const { healthLoss, armorLoss } = candidate
-      ? candidateHit(hp, pools[zone], zone === 'head' ? helmet : vest, impact, grade, zone)
-      : losses(hp, total, impact.points, impact.armorPoints, grade)
-    if (candidate) pools[zone] -= armorLoss
+    const { healthLoss, armorLoss } = losses(hp, pools[zone], impact.points, impact.armorPoints, grade,
+      zone === 'head' ? helmet : vest, zone)
+    pools[zone] -= armorLoss
     total -= armorLoss
     hp -= healthLoss
     first ??= healthLoss
@@ -101,8 +69,8 @@ export function simulate({
       armorLoss,
       hp,
       total,
-      head: candidate ? pools.head : null,
-      body: candidate ? pools.body : null,
+      head: pools.head,
+      body: pools.body,
     })
   }
   return { count, first, time: count > stats.capacity ? null : Math.round(ms * (count - 1)), history }

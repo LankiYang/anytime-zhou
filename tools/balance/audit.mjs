@@ -11,7 +11,7 @@ import { items, prices } from '../../src/cargo.js'
 import { priceRange, saleTerms, tradeItems } from '../../src/application/tradeRules.js'
 import { refreshCost } from '../../src/kit.js'
 import { newPlayer } from '../../src/simulation/player.js'
-import { fillMagazine } from '../../src/simulation/ammo.js'
+import { loadPreparedAmmo } from '../../src/simulation/ammo.js'
 import { applyArenaLoadout } from '../../src/simulation/room/arena.js'
 import { ARENA_LOADOUTS } from '../../src/content/arena.js'
 import { currentMap } from '../../src/content/maps/index.js'
@@ -50,7 +50,7 @@ export function economy() {
     meds: p.meds,
   })
   const before = read()
-  fillMagazine(p)
+  loadPreparedAmmo(p)
   return {
     cash,
     sellAll,
@@ -115,16 +115,11 @@ export function duels() {
   return ARENA_LOADOUTS.map((preset) => {
     applyArenaLoadout(p, preset)
     const { gear, ammoLevel: grade } = p
-    const test = (candidate, g) =>
-      simulate({ gear, grade: g, vest: gear.vest, helmet: gear.helmet, candidate }).count
-    const paired = Math.ceil(gear.vest / 2)
     return {
       name: preset.name,
       grade,
-      current: test(false, grade),
-      sameAmmo: test(true, grade),
-      paired,
-      pairedHits: test(true, paired),
+      vest: gear.vest,
+      hits: simulate({ gear, grade, vest: gear.vest, helmet: gear.helmet }).count,
     }
   })
 }
@@ -157,7 +152,6 @@ export function supply(samples = 1000, seed = 61214) {
     armor: tiers.map(() => 0),
     ammo: grades.map(() => 0),
     vsStarter: [0, 0, 0],
-    trial: [0, 0, 0],
   }
   // For repeated NPC kits, reuse the deterministic counts, not the RNG.
   const matchups = new Map()
@@ -196,25 +190,17 @@ export function supply(samples = 1000, seed = 61214) {
       guards.ammo[ammoLevel - 1]++
       const key = 10 * vest + helmet
       if (!matchups.has(key))
-        matchups.set(
-          key,
-          [false, true].map((candidate) =>
-            grades.map((grade) => simulate({ gear: starter, vest, helmet, grade, candidate }).count),
-          ),
-        )
-      const [a, b] = matchups.get(key)
-      for (let j = 0; j < 3; j++) {
-        guards.vsStarter[j] += a[j]
-        guards.trial[j] += b[j]
-      }
+        matchups.set(key, grades.map((grade) => simulate({ gear: starter, vest, helmet, grade }).count))
+      const hits = matchups.get(key)
+      for (let j = 0; j < 3; j++) guards.vsStarter[j] += hits[j]
     }
   }
   const n = guards.rank.reduce((a, b) => a + b, 0)
-  for (const k of ['vsStarter', 'trial']) guards[k] = guards[k].map((total) => +(total / n).toFixed(3))
+  guards.vsStarter = guards.vsStarter.map((total) => +(total / n).toFixed(3))
   return { samples, seed, boxes: currentMap.containers.length, places, world, guards }
 }
 
-export function counters(distance, candidate) {
+export function counters(distance) {
   let headPenalty = 0,
     legAdvantage = 0
   const legsByGrade = [0, 0, 0],
@@ -222,7 +208,7 @@ export function counters(distance, candidate) {
   for (const { gear } of weapons)
     for (const vest of tiers.slice(1))
       for (const grade of grades) {
-        const count = (pattern) => simulate({ gear, vest, grade, pattern, distance, candidate }).count
+        const count = (pattern) => simulate({ gear, vest, grade, pattern, distance }).count
         const body = count('body')
         if (count('opening') > body) headPenalty++
         if (count('limb') < body) {
@@ -241,22 +227,20 @@ export function overview() {
     economy: economy(),
     pricing: pricing(),
     duel: duels(),
-    shots: [false, true].map((candidate) => ({
-      candidate,
-      starter: matrix({ gear: starter, candidate }).map((row) => row.map((x) => x.count)),
+    shots: {
+      starter: matrix({ gear: starter }).map((row) => row.map((x) => x.count)),
       ranges: [10, 40, 80].map((distance) => ({
         distance,
-        ...survey(weapons, { distance, candidate }),
-        ...counters(distance, candidate),
+        ...survey(weapons, { distance }),
+        ...counters(distance),
       })),
       groups: byGroup.map((group) => ({
         group,
         ...survey(
           weapons.filter((w) => w.group === group),
-          { candidate },
         ),
       })),
-    })),
+    },
     supply: supply(),
   }
 }

@@ -28,11 +28,12 @@ import { container, personal, remove, arrange, metadata } from './cargo.js'
 import * as T from 'three'
 import { PI, V, damp, clamp, mesh } from './render.js'
 import { advanceTrigger, inspect, pulse, sample, SWING_SECONDS } from './action.js'
-import { wearCost, syncRack } from './kit.js'
+import { applyImpact } from './simulation/protection.js'
+import { syncRack } from './kit.js'
 import { createTrialRange } from './trialRange.js'
 import { usingRifle, startSwitch, advanceSwitch, slotKeys } from './simulation/weaponSlots.js'
 import { gameStats, canRepeat } from './simulation/gameStats.js'
-import { aimOffset, sightOrigin, sightPitch, createTrace, advanceTrace, losses } from './simulation/fieldEffects.js'
+import { aimOffset, sightOrigin, sightPitch, createTrace, advanceTrace } from './simulation/fieldEffects.js'
 import { advanceCarry } from './sprintPose.js'
 import { reloadLength, advanceReload } from './reload.js'
 import { createGestureSampler, inspectionSound, mechanismSound } from './gesture.js'
@@ -588,7 +589,7 @@ export class Raid {
     this.traces = pending
   }
   resolveTrace(event, trace) {
-    const { to: target, precise: head, at, distance: nearest, zone, points, armorPoints } = event
+    const { to: target, precise: head, at, distance: nearest, zone, points } = event
     const { dir } = trace
     const p = this.p
     this.impact(new V(at.x, at.y, at.z), !target)
@@ -596,10 +597,10 @@ export class Raid {
     p.hit = 0.19
     p.precise = head
     if (target.trial) {
-      const { healthLoss, armorLoss } = losses(target.hp, target.armor, points, armorPoints, event.ammoLevel)
-      target.hp -= healthLoss
-      target.armor -= armorLoss
+      p.impact = applyImpact(target, event)
+      const { healthLoss, armorLoss } = p.impact
       p.eliminated = target.hp === 0
+      p.impactUntil = this.time + (p.eliminated ? 1.1 : 0.68)
       this.range.recordHit({ target, zone, healthLoss, armorLoss, distance: nearest })
       this.sound.effect(p.eliminated ? 'kill' : 'hit')
       return
@@ -666,11 +667,7 @@ export class Raid {
           const local = new V(g.x - p.x, 0, g.z - p.z).normalize().applyAxisAngle(up, -p.yaw)
           this.sound.effect('incoming', local.x, Math.min(0.83, 12 / range))
           if (Math.random() < 0.86 - range * 0.015 - 0.17 * p.sprint) {
-            const damage = 11 + Math.round(Math.random() * 7),
-              block = Math.min(p.armor, Math.ceil(damage * 0.71))
-            p.armor -= block
-            wearCost(p, block)
-            p.hp = Math.max(0, p.hp - damage + block)
+            applyImpact(p, { points: 11 + Math.round(Math.random() * 7) })
             p.pain = 0.45
             this.flashDir = Math.atan2(local.x, -local.z)
             this.sound.effect('hurt')

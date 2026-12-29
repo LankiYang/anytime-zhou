@@ -3,6 +3,13 @@ import { group } from './render.js'
 import { deskZ, positions } from './trialLayout.js'
 import { mannequins } from './trialMannequin.js'
 
+// Use the same zone protection as a raid while preserving the marked
+// 40- and 65-point targets. Each respawn gets a fresh copy.
+function dummyKit(armor) {
+  const tier = armor === 65 ? 4 : armor === 40 ? 2 : 0
+  return { gear: { helmet: tier, vest: tier }, condition: { helmet: 100, vest: tier === 4 ? 81 : 80 } }
+}
+
 export function trialTargets() {
   return positions.map(([x, z, armor, yaw = 0]) => ({
     x,
@@ -13,6 +20,7 @@ export function trialTargets() {
     hp: 100,
     armor,
     maxArmor: armor,
+    ...dummyKit(armor),
     trial: true,
   }))
 }
@@ -28,6 +36,7 @@ export function trialScore(targets) {
   function restore(target, state) {
     target.hp = 100
     target.armor = target.maxArmor
+    Object.assign(target, dummyKit(target.maxArmor))
     state.started = null
     state.down = 0
     state.flash = 0

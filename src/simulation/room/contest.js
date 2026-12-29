@@ -3,8 +3,8 @@ import { canReload, fillMagazine } from '../ammo.js'
 // time. All actors finish moving before same-tick contacts are evaluated.
 import { advanceTrigger, pulse, sample, SWING_SECONDS } from '../../action.js'
 import { advanceReload, reloadLength } from '../../reload.js'
-import { wearCost } from '../../kit.js'
-import { sightOrigin, createTrace, advanceTrace, losses } from '../fieldEffects.js'
+import { applyImpact } from '../protection.js'
+import { sightOrigin, createTrace, advanceTrace } from '../fieldEffects.js'
 import { advanceSwitch, startSwitch } from '../weaponSlots.js'
 import { STEP } from '../timing.js'
 
@@ -21,6 +21,7 @@ export function initActions(p) {
     hurtTick: 0,
     hurtAngle: 0,
     hitTick: 0,
+    impact: null,
     actionTick: 0,
     firedAt: 0,
     searching: false,
@@ -173,26 +174,25 @@ export function resolveLanding(p, tick, previousY) {
 }
 
 export function resolveContact(
-  { from, to, precise, points = from.slot === 1 ? 75 : precise ? 56 : 36, armorPoints, ammoLevel },
+  { from, to, precise, zone = precise ? 'head' : 'body', gun = from.slot !== 1, points, armorPoints, ammoLevel },
   tick,
 ) {
   if (to.hp <= 0 || (from.squadId && from.squadId === to.squadId)) return
-  const { healthLoss, armorLoss } = losses(to.hp, to.armor, points, armorPoints, ammoLevel)
-  to.armor -= armorLoss
-  wearCost(to, armorLoss)
-  to.hp -= healthLoss
+  const impact = applyImpact(to, { zone, points, armorPoints, ammoLevel })
+  const { healthLoss, armorLoss } = impact
+  from.impact = impact
   to.pain = 0.45
   to.hurtTick = tick
   const angle = Math.atan2(from.x - to.x, to.z - from.z) + to.yaw
   to.hurtAngle = Math.atan2(Math.sin(angle), Math.cos(angle))
   from.hits++
   from.damageDealt = (from.damageDealt || 0) + Math.round(healthLoss + armorLoss)
-  if (from.slot !== 1) {
+  if (gun) {
     from.gunHits = (from.gunHits || 0) + 1
-    if (precise) from.headshots = (from.headshots || 0) + 1
+    if (zone === 'head') from.headshots = (from.headshots || 0) + 1
   }
   from.hitTick = tick
-  from.precise = precise
+  from.precise = zone === 'head'
   from.eliminated = to.hp === 0
   if (from.eliminated) from.kills++
   if (from.eliminated && (to.bot || to.raider)) from.botKills++

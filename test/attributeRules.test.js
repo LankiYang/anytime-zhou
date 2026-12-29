@@ -1,3 +1,4 @@
+import { losses } from '../src/simulation/protection.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { loadProfile } from '../src/application/profile.js'
@@ -6,7 +7,7 @@ import { accessorySlots, gearOf, parts, magSize, levels, compatible } from '../s
 import { gameBalance } from '../src/content/gameBalance.js'
 import { contentVersion, validateContent } from '../src/content/manifest.js'
 import { damageFactor, gameDamage, gameStats, maxGameRange } from '../src/simulation/gameStats.js'
-import { advanceTrace, createTrace, losses, dispersion, aimOffset } from '../src/simulation/fieldEffects.js'
+import { advanceTrace, createTrace, dispersion, aimOffset } from '../src/simulation/fieldEffects.js'
 import { command, isCommand } from '../src/simulation/protocol.js'
 import { createRoom } from '../server/room.js'
 import { spillwayWorld } from '../server/map.js'
@@ -106,8 +107,8 @@ test('命中按到达时的位置判定，墙体先到且不穿透，虚拟行�
 })
 test('护甲耐久与生命分项，破损部分按比例结算，均不超过剩余上限', () => {
   assert.deepEqual(losses(100, 0, 36, 26), { healthLoss: 36, armorLoss: 0 })
-  assert.deepEqual(losses(100, 40, 36, 26), { healthLoss: 10, armorLoss: 26 })
-  assert.deepEqual(losses(100, 13, 36, 26), { healthLoss: 23, armorLoss: 13 })
+  assert.deepEqual(losses(100, 40, 36, 26), { healthLoss: 15, armorLoss: 19 })
+  assert.deepEqual(losses(100, 13, 36, 26), { healthLoss: 22, armorLoss: 13 })
   assert.deepEqual(losses(6, 13, 36, 52), { healthLoss: 6, armorLoss: 13 })
   for (let i = 1; i < 60; i++)
     assert.ok(losses(100, 12, 36, i).healthLoss <= losses(100, 12, 36, i + 1).healthLoss)

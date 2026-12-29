@@ -277,6 +277,7 @@ export function snapshot(seat, room, batch) {
       hurtAngle: round(p.hurtAngle),
       fallLoss: p.fallTick && p.hurtTick === p.fallTick ? p.fallLoss : 0,
       hitTick: p.hitTick ?? 0,
+      impact: p.impact ? { ...p.impact } : null,
       precise: !!p.precise,
       eliminated: !!p.eliminated,
       inventory: seat.inventory,

@@ -1,3 +1,4 @@
+import { armorRules } from '../content/raidBalance.js'
 import { fireResponse } from '../content/fireResponse.js'
 import { automaticSidearms, gameBases, sidearmBases, itemBonuses, moduleBonuses, curves, maxGameRange } from '../content/gameBalance.js'
 import { asWeapon, accessorySlots, compatible, tierOf, magSize, groupForPrimary } from '../kitCatalog.js'
@@ -54,9 +55,9 @@ export function gameStats(gear, active = false, slot = 0) {
   const factor = 2 ** ((50 - stability) / 48)
   const sway = rounded(0.18 * factor)
   const regions = Object.freeze({
-    head: Math.round(a.damage * 1.56),
+    head: Math.round(a.damage * armorRules.head),
     body: a.damage,
-    limb: Math.round(a.damage * 0.68),
+    limb: Math.round(a.damage * armorRules.limb),
   })
   // Half angle in degrees, shared with the HUD and fitting comparison.
   const spread = rounded(fireResponse.spread.idle * 2 ** ((50 - hip) / 37))
