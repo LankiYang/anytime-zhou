@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { routes } from '../tools/balance/routes.mjs'
 import {
   grades,
   gunInfo,
@@ -159,4 +160,26 @@ test('评估读取游戏中的实际补给、竞技场预设与地图，种子�
   assert.deepEqual(supply(4), a)
   assert.ok(a.places.every((p) => p.ids.length === 5 && p.upgrade <= p.fit && p.fit <= p.ammo))
   assert.ok(a.guards.vsStarter[0] >= a.guards.vsStarter[2])
+})
+
+test('保险箱路线不预知掉落，前三箱相同，回本率按实际货值、带出奖和重购成本计算', () => {
+  assert.throws(() => routes(0))
+  const plain = routes(5, 61214)
+  const mixed = routes(5, 61214, true)
+  const { kit, ammo } = economy()
+  for (const count of [1,3]) assert.deepEqual(plain.overall[count], mixed.overall[count])
+  for (const run of [plain, mixed]) {
+    const { n, meanGoods, meanAward, reached } = run.overall[5]
+    assert.equal(n, 5 * run.five.length)
+    assert.ok(reached.every((r, i) => r >= 0 && r <= (i ? reached[i-1] : 1)))
+    assert.equal(run.breakEven.length, kit.length)
+    for (const { tier, replacement, consumed, requiredExtraction } of run.breakEven) {
+      assert.equal(replacement, kit[tier].fromEmpty)
+      assert.equal(consumed, ammo[1])
+      const s = requiredExtraction[5]
+      const net = s * (meanGoods + meanAward) - (1-s) * replacement - consumed
+      assert.ok(Math.abs(net) <= (replacement + meanGoods + meanAward) * 0.000501)
+    }
+  }
+  assert.ok(mixed.overall[5].meanGoods > plain.overall[5].meanGoods)
 })

@@ -1,6 +1,7 @@
 // Same route and greedy, grid-aware pickup order on both revisions.
 // No walking, enemies, vendor purchases or real user profiles.
 import { pathToFileURL } from 'node:url'
+import { economy } from './audit.mjs'
 import { extractionLevel } from '../../src/rules.js'
 import { evacuation } from '../../src/content/raidBalance.js'
 import { currentMap } from '../../src/content/maps/index.js'
@@ -23,6 +24,7 @@ function summarize(list) {
     median: sorted[Math.floor(list.length * .5)],
     p90: sorted[Math.floor(list.length * .9)],
     reached: cuts.map((_, i) => round(list.filter(r => r.level > i).length / list.length)),
+    meanGoods: mean('value'),
     meanAward: mean('award'),
     meanItems: mean('items'),
     meanSeconds: mean('time'),
@@ -30,14 +32,22 @@ function summarize(list) {
   }
 }
 
-export function routes(samples = 1000, seed = 61214) {
+function orderAt(p, safes) {
+  const nearby = currentMap.containers.map((c, i) => ({ ...c, i, d: Math.hypot(c.x-p.x, c.z-p.z) }))
+    .sort((a,b) => a.d - b.d)
+  const order = nearby.filter(c => c.base === 0 && !['机密箱','保险箱'].includes(c.name))
+  // Choose by geography only, before generating loot, even if a safe is empty.
+  if (safes) order.splice(3, 0, ...nearby.filter(c => c.name === '保险箱').slice(0, 2))
+  return order.slice(0, points.at(-1)).map(c => c.i)
+}
+
+export function routes(samples = 1000, seed = 61214, safes = false) {
+  if (!Number.isSafeInteger(samples) || samples < 1) throw Error('样本数须为正整数')
   const rng = stream(seed)
   const { profile } = loadProfile()
   const entries = currentMap.entries.map(p => ({
     name:p.name,
-    order:currentMap.containers.map((c,i) => ({...c, i, d:Math.hypot(c.x-p.x,c.z-p.z)}))
-      .filter(c=>c.base === 0 && !['机密箱','保险箱'].includes(c.name))
-      .sort((a,b)=>a.d-b.d).slice(0,points.at(-1)).map(c=>c.i),
+    order: orderAt(p, safes),
     results: Object.fromEntries(points.map(n=>[n,[]])),
   }))
   for (let i=0; i<samples; i++) {
@@ -63,11 +73,23 @@ export function routes(samples = 1000, seed = 61214) {
       }
     }
   }
+  const overall = Object.fromEntries(points.map(n=>[n,summarize(entries.flatMap(e=>e.results[n]))]))
+  // Risk sensitivity, not a forecast. Net per deployment is
+  // s * (sales + award) - (1 - s) * replacement - consumed.
+  const { kit, ammo } = economy()
+  const consumed = ammo[1]
+  const breakEven = kit.map(({ t, fromEmpty }) => ({
+    tier: t, replacement: fromEmpty, consumed,
+    requiredExtraction: Object.fromEntries(points.map(n => {
+      const { meanGoods, meanAward } = overall[n]
+      return [n, round((fromEmpty + consumed) / (fromEmpty + meanGoods + meanAward))]
+    })),
+  }))
   return {
-    samples, seed, cuts,
-    overall:Object.fromEntries(points.map(n=>[n,summarize(entries.flatMap(e=>e.results[n]))])),
+    samples, seed, safes, cuts, overall, breakEven,
     five:entries.map(e=>({name:e.name,...summarize(e.results[5])})),
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  console.log(JSON.stringify(routes(Number(process.argv[2] || 1000)),null,2))
+  console.log(JSON.stringify(routes(Number(process.argv.slice(2).find(s => s !== '--safes') || 1000),
+    61214, process.argv.includes('--safes')), null, 2))
