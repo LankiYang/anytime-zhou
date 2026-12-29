@@ -47,8 +47,8 @@ export function services(model) {
       evacuation.steps.map(({ value, sites, award }, i) =>
         card('第 ' + (i + 1) + ' 档', '搜索 ' + sites + ' 箱，随身新物资达到 ' + num(value), money(award)),
       ).join('') +
-      card('击败奖励', '达到任一带出档位后，每名巡逻员 +' + num(evacuation.guard) +
-        '，每名敌方干员 +' + num(evacuation.player) + '。', '上限　' + money(evacuation.bountyCap)) +
+      card('击败奖励', '达到任一带出档位后，每名 AI 对手 +' + num(evacuation.guard) +
+        '，每名敌方玩家 +' + num(evacuation.player) + '。', '上限　' + money(evacuation.bountyCap)) +
       title('物资回收', '仅收未绑定物资　·　每两局更新') +
       card(
         r.name + '　' + money(r.amount),

@@ -131,6 +131,7 @@ export class Raid {
     this.slideDir = new V()
     this.selectedExit = null
     this.autoExit = null
+    this.firstSearch = undefined
     this.routeChosen = false
     for (const drop of this.drops ?? []) if (drop.node) this.render.scene.remove(drop.node)
     this.drops = []

@@ -8,6 +8,7 @@ import {
 import { staticVisibility } from '../src/visibility.js'
 import { batchCells, terrainBatches } from '../src/staticScene.js'
 import { inside, perimeter, setback } from '../src/valley.js'
+import { createField } from '../src/online/field.js'
 import { framePacer } from '../src/framePacing.js'
 import { roomWatchdog } from '../src/online/raidRecovery.js'
 
@@ -115,6 +116,17 @@ test('合并地表批次不会混用颜色、层和不同的精度，隐去再�
   b.geometry = new BoxGeometry()
   assert.deepEqual(submit(a,b), [[1,2],[3]])
   b.geometry = shape
+  for (const [key, different] of [
+    ['castShadow', true], ['receiveShadow', true], ['renderOrder', 20], ['material', new MeshBasicMaterial()],
+  ]) {
+    b[key] = different
+    assert.deepEqual(submit(a,b), [[1,2],[3]])
+    b[key] = a[key]
+    assert.deepEqual(submit(a,b), [[1,2,3]])
+  }
+  b.layers.set(1)
+  assert.deepEqual(submit(a,b,c), [[1,2],[3,4]])
+  b.layers.set(0)
   assert.deepEqual(submit(), [])
   assert.deepEqual(submit(b,a), [[3,1,2]])
   assert.deepEqual(submit(b), [[3]])
@@ -222,6 +234,26 @@ test('GPU 拥堵时只允许两帧排队，不等待驱动，丢失上下文后�
   events.dispatchEvent(new Event('webglcontextlost'))
   assert.equal(gate.available(), true)
   assert.deepEqual(removed,[1])
+})
+
+test('跳帧期间模拟时间不重算，恢复展示时镜头与动画按实际时间平滑更新', () => {
+  const ticks = [], camera = [], draws = []
+  const field = createField({
+    p: { x: 0, y: 0, z: 0 }, render: { scene: new Group() }, world: { solids: [] }, crates: [],
+    simClock: { advance: dt => ticks.push(dt) }, updateStops() {}, updateNearby() {}, sound: { location() {} },
+    camera: dt => camera.push(dt), frame: dt => draws.push(dt),
+  })
+  field.frame(0.02, 20, true, false)
+  field.frame(0.02, 40, true, false)
+  assert.deepEqual(ticks, [0.02, 0.02])
+  assert.deepEqual(draws, [])
+  field.frame(0.02, 60, true)
+  field.frame(0.02, 80, true)
+  field.frame(0.1, 180, true, false)
+  field.frame(0.1, 280, true)
+  assert.deepEqual(ticks, [0.02, 0.02, 0.02, 0.02, 0.1, 0.1])
+  assert.deepEqual(draws, [0.06, 0.02, 0.12])
+  assert.deepEqual(camera, draws)
 })
 
 test('主线程堵塞后先处理积压的快照，真正无响应仍在原超时窗口内重连', () => {

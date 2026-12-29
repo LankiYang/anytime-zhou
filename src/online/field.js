@@ -1,4 +1,4 @@
-import { guideExtraction } from './raidGuide.js'
+import { guideExtraction, guideFirstSearch } from './raidGuide.js'
 import { moveSender } from './moveSender.js'
 import { rucksack, textiles } from '../wardrobe.js'
 import { Group, MeshBasicMaterial } from 'three'
@@ -198,7 +198,7 @@ export function createField(raid, send, info) {
         p.hit = 0.19
         p.impactUntil = raid.time + (self.eliminated ? 1.1 : 0.68)
         sound.effect(self.eliminated ? 'kill' : 'hit')
-        if (self.eliminated && !arena) info(self.botKills > last.botKills ? '击败巡逻员，可搜索战利品' : '击败干员，可搜索遗留背包')
+        if (self.eliminated && !arena) info(self.botKills > last.botKills ? '击败 AI 对手，可搜索战利品' : '击败敌方玩家，可搜索遗留背包')
       }
       if (self.inventory !== last.inventory && self.bag.length > last.bag.length) sound.effect('pickup')
       if (self.power === 0 && last.power > 0) info('地下升降台已就绪')
@@ -235,7 +235,10 @@ export function createField(raid, send, info) {
     last = self
     raid.updateNearby(true)
     raid.panel = !raid.arena && nearbyRelay(p, relays)
-    if (snapshot.tick) guideExtraction(raid)
+    if (snapshot.tick) {
+      guideFirstSearch(raid)
+      guideExtraction(raid)
+    }
   }
   const movement = moveSender(send)
   const transmit = (input, force = false) => movement.transmit(input, p, raid.time, force)
@@ -359,6 +362,7 @@ export function createField(raid, send, info) {
     sample(p, raid.time)
     raid.animateSparks(dt)
   }
+  let visualElapsed = 0
   function frame(dt, now, live, present = true) {
     if (live) {
       raid.simClock.advance(dt, step)
@@ -369,11 +373,15 @@ export function createField(raid, send, info) {
     }
     // Keep input, prediction, interaction and sound live while the inventory
     // stage covers the world or the GPU still has two frames in flight.
+    // Eye height, zoom and prediction smoothing advance on presented frames.
+    // Include skipped time once, without re-running the simulation on resume.
+    visualElapsed = Math.min(0.12, visualElapsed + dt)
     if (!present) return
-    raid.camera(dt, prediction.camera(dt))
+    raid.camera(visualElapsed, prediction.camera(visualElapsed))
     const rows = peers.frame(now)
     // Raid.running stays false so this only animates scenery and containers.
-    raid.frame(dt)
+    raid.frame(visualElapsed)
+    visualElapsed = 0
     return rows
   }
   return { accept, stop, frame, command, clear: () => peers.clear() }

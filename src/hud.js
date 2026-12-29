@@ -394,7 +394,9 @@ export class HUD {
         .filter(Boolean).join(' · ') + '　奖励升至 ' + cash(next.award) : '已达最高档'
       const summary = haul.exposed || haul.safe || haul.cash
         ? '随身 ' + cash(haul.exposed) + '　' + (haul.cash ? '<b>撤离 +' + cash(haul.cash) + '</b>' : '安全箱 ' + cash(haul.safe))
-        : '搜物资 · 带出有奖'
+        : this.raid.firstSearch
+          ? '◆ ' + caseTitle(crates[this.raid.firstSearch.boxId]) + ' · ' + Math.round(distance(p, this.raid.firstSearch)) + ' m'
+          : '搜物资 · 带出有奖'
       const step = delivery ? task : haul.bonus ? '合约达成' : contract[0] + ' ' + cash(haul.progress) + '/' + cash(haul.target)
       setNode(n.haul, (small ? '<span>' + step + (route ? ' · ' + route : '') + '</span>' : '') +
         summary + (!small && haul.exposed ? '<span>' + tip + '</span>' : ''))
@@ -629,6 +631,9 @@ export class HUD {
     let usedLoot = 0
     if (!hideMarkers && p.aim <= 0.72 && this.raid.caseIndex) {
       const nearby = this.raid.caseIndex.around(p, 12)
+      for (const bag of this.raid.drops) {
+        if (bag.dynamic && !bag.loose && hasLoot(bag) && distance(p, bag) <= 12) nearby.push(bag)
+      }
       for (let i = 0; i < nearby.length; i++) {
         const target = nearby[i]
         if (!hasLoot(target) || target === near) continue
@@ -644,9 +649,9 @@ export class HUD {
         const py = Math.round((0.5 - markerPos.y * 0.5) * innerHeight)
         const tr = 'translate3d(' + px + 'px,' + py + 'px,0) translate(-50%,-100%)'
         if (m.t !== tr) { m.el.style.transform = tr; m.t = tr }
-        const active = stop?.boxId !== undefined && crates[stop.boxId] === target
+        const active = target.dynamic || (stop?.boxId !== undefined && crates[stop.boxId] === target)
         if (m.sel !== active) { m.el.classList.toggle('selected', active); m.sel = active }
-        const v = (active ? caseTitle(target) + '  ' : '') + Math.round(d) + ' m'
+        const v = (target.dynamic ? '战利品  ' : active ? caseTitle(target) + '  ' : '') + Math.round(d) + ' m'
         if (m.label !== v) { m.span.textContent = v; m.label = v }
       }
     }

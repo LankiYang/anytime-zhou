@@ -242,7 +242,7 @@ function results(snapshot, again) {
       ${r.practice ? metric('装备', '已保留') : metric(r.win ? '带出物资估值' : '安全箱新获估值', price(r.value))}
       ${r.practice ? metric('物资', '不带出') : metric('奖金入账', price(credited))}
     </div>
-    ${r.hits || r.shotsFired ? `<div class="rp-fine rp-combat">命中 ${r.hits ?? 0}　·　爆头 ${r.headshots ?? 0}　·　总伤害（含护甲） ${num(r.damageDealt)}　·　击败干员 ${Math.max(0, r.kills - (r.botKills ?? 0))}　巡逻员 ${r.botKills ?? 0}</div>` : ''}
+    ${r.hits || r.shotsFired ? `<div class="rp-fine rp-combat">命中 ${r.hits ?? 0}　·　爆头 ${r.headshots ?? 0}　·　总伤害（含护甲） ${num(r.damageDealt)}　·　击败玩家 ${Math.max(0, r.kills - (r.botKills ?? 0))}　AI 对手 ${r.botKills ?? 0}</div>` : ''}
     ${
       cards
         ? `<h2>${icon('crate')} ${r.win ? '新获物资' : '安全箱保留的新物资'}　${r.found.length} 件</h2>

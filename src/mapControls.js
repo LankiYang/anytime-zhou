@@ -1,4 +1,4 @@
-import { nearestExit } from './online/raidGuide.js'
+import { cancelFirstSearch, nearestExit } from './online/raidGuide.js'
 import { mapPoint, zoomMap, minMapZoom, panMap, onMap, hoverNote, shipmentPlan } from './atlas.js'
 import { drawMenu } from './menu.js'
 import { el } from './hud.js'
@@ -80,6 +80,7 @@ export function bindMap(state, act, info) {
       i = exits.indexOf(exit)
     }
     if (['route', 'unpin', 'pin', 'freight', 'relay', 'hatch', 'cert'].includes(action)) {
+      cancelFirstSearch(raid)
       raid.routeChosen = true
       raid.autoExit = null
     }

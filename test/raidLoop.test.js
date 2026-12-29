@@ -7,6 +7,7 @@ import { gatherLoot, advanceSearch, openContainer } from '../src/simulation/loot
 import { registerSearch } from '../src/simulation/room/inventory.js'
 import { EXIT_SECONDS, TICK_HZ } from '../src/simulation/timing.js'
 import { raidProgress } from '../src/rules.js'
+import { freightPay, tallyPay } from '../src/dispatch.js'
 import { guideExtraction, nearestExit, nextAward } from '../src/online/raidGuide.js'
 import { exits } from '../src/content/maps/index.js'
 import { exitStatus } from '../src/basin.js'
@@ -228,6 +229,22 @@ test('自带物资和安全箱不计入档位，击败奖励有上限，按最�
   assert.equal(top.award, 6500)
   assert.equal(top.bounty, 2000)
   assert.equal(nextAward(top), null)
+})
+
+test('查齐货物后只预估当前出口的额外运费，结算以实际离开的站点为准', () => {
+  const p = { bag: [], secured: [], dispatch: { destination: 'D', premium: 3000 }, shipments: 2, atExit: 'D' }
+  assert.equal(raidProgress(p).cash, 0)
+  p.shipments++
+  assert.equal(raidProgress(p).cash, tallyPay + 3000)
+  assert.equal(freightPay(p, false), 0)
+  p.atExit = null
+  assert.equal(raidProgress(p).cash, tallyPay)
+  p.atExit = 'D'
+  p.departed = 'A'
+  assert.equal(raidProgress(p).cash, tallyPay)
+  p.atExit = 'A'
+  p.departed = 'D'
+  assert.equal(raidProgress(p).cash, tallyPay + 3000)
 })
 
 test('路线跳过有条件的关闭出口，尊重手动路线、清除、训练和临近超时', () => {
