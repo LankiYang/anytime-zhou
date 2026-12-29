@@ -1,3 +1,4 @@
+import { raidProgress } from '../../rules.js'
 import { slotSkin, visibleSkins } from '../../content/weaponSkins.js'
 import { ledgeContact } from '../traversal.js'
 import { PROTOCOL_VERSION } from '../protocol.js'
@@ -157,6 +158,22 @@ function project(cache, entity, build, tick) {
   return row
 }
 
+// Computing a cargo quote walks the player's inventory. Reuse it for
+// movement-only publications, but return an independent value to callers.
+function liveHaul(seat) {
+  const { p, inventory } = seat
+  const mission = seat.profile?.mission ?? 0
+  const old = seat.quote
+  if (!old || old.inventory !== inventory || old.mission !== mission ||
+      old.kills !== p.kills || old.searches !== p.searches || old.shipments !== p.shipments || old.atExit !== p.atExit) {
+    seat.quote = {
+      inventory, mission, kills: p.kills, searches: p.searches, shipments: p.shipments, atExit: p.atExit,
+      value: raidProgress(p, mission),
+    }
+  }
+  return { ...seat.quote.value }
+}
+
 // Snapshots are allowlists. Neither an actor prototype, other people's cargo,
 // the room seed, nor a hidden grid cell belongs on the wire.
 export function snapshot(seat, room, batch) {
@@ -175,6 +192,9 @@ export function snapshot(seat, room, batch) {
     kills: p.kills ?? 0,
     botKills: p.botKills ?? 0,
     hits: p.hits ?? 0,
+    gunHits: p.gunHits ?? 0,
+    headshots: p.headshots ?? 0,
+    damageDealt: p.damageDealt ?? 0,
     shotsFired: p.shotsFired ?? 0,
     searches: p.searches ?? 0,
     shipments: p.shipments ?? 0,
@@ -191,6 +211,9 @@ export function snapshot(seat, room, batch) {
         ...(report.earned ? { earned: report.earned } : {}),
         win: report.win,
         value: report.value,
+        ...(report.overflow ? { overflow: report.overflow } : {}),
+        ...(report.lost ? { lost: report.lost } : {}),
+        ...(report.award ? { award: report.award, bounty: report.bounty } : {}),
         ...(report.bonus || report.freight || report.verified?.length
           ? { bonus: report.bonus || 0, freight: report.freight || 0, verified: report.verified?.length || 0 }
           : {}),
@@ -219,6 +242,7 @@ export function snapshot(seat, room, batch) {
     self: {
       ...publicActor(p, room.tick, true),
       ...stats,
+      ...(!room.arena && !seat.practice && { haul: liveHaul(seat) }),
       ...(p.relief && { relief: true }),
       ...(p.foundTicket ? { foundTicket: true } : {}),
       inspections: [...(p.inspections ?? [])],

@@ -10,7 +10,7 @@ import { loadoutSlots, baseSlot, accessorySlots } from '../../kitCatalog.js'
 import { childrenOf, markCarried, packedGear } from '../../equipmentCopies.js'
 import { floorAt } from '../geometry.js'
 import { inReach } from '../interaction.js'
-import { useEntryPass, openContainer, takeLoot } from '../loot.js'
+import { useEntryPass, openContainer, takeLoot, gatherLoot } from '../loot.js'
 import { saveRun } from '../../application/expedition.js'
 import { dialPhase, dialAligned, DIAL_COLUMNS, DIAL_ROWS } from '../calibration.js'
 import { stream } from '../../dispatch.js'
@@ -89,6 +89,9 @@ function useSupply(p, key, i, tick) {
     p.armor = Math.min(p.maxArmor, p.armor + 35)
   } else if (ammunition[id]) {
     if (!openAmmo(p, id)) return false
+    // Explicitly opening a better box also starts the normal timed reload.
+    // Cancellation leaves its rounds in reserve. Looting alone never opens it.
+    if (ammunition[id].level > p.ammoLevel && !p.heal) requestAction(p, { type: 'reload' }, tick)
   } else if (id === 'aid' || id === 'kit') {
     if (p.hp >= p.maxHp || p.heal || p.reload || p.switching) return false
     const count = id === 'kit' ? 3 : 1
@@ -161,6 +164,7 @@ export function registerSearch(seat, searching) {
   if (box.contents.length && !seat.searched.has(box.id)) {
     seat.searched.add(box.id)
     p.searches++
+    if (!box.dynamic && !box.fallen) p.siteSearches = (p.siteSearches ?? 0) + 1
     if (box.shipment) p.shipments++
   }
   searching.add(box)
@@ -179,12 +183,15 @@ export function interact(seat, msg, boxes, solids, tick, stageDrop) {
     case 'close':
       seat.focus = null
       return 'ok'
+    case 'gather':
     case 'take': {
       const box = seat.focus
       if (box?.id !== msg.box || !inReach(p, box, solids)) return 'out-of-range'
       if (box.calibration) return 'locked'
-      if (msg.to && msg.inventory !== seat.inventory) return 'stale'
-      const code = takeLoot(p, box, msg.index, msg.revision, msg.to ? msg : undefined)
+      if ((msg.to || msg.type === 'gather') && msg.inventory !== seat.inventory) return 'stale'
+      const code = msg.type === 'gather'
+        ? gatherLoot(p, box, msg.count, msg.revision)
+        : takeLoot(p, box, msg.index, msg.revision, msg.to ? msg : undefined)
       if (code !== 'ok') return code
       changed = true
       break

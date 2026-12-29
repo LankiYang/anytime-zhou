@@ -1,3 +1,5 @@
+import { contracts } from '../rules.js'
+import { num } from '../currency.js'
 import { queueTime, queueCount, queueBadge } from './queue.js'
 import { communityRail } from './community.js'
 import { canChoose, entryButton, entryDialog } from './entryPicker.js'
@@ -106,8 +108,13 @@ function auth(model) {
 
 function mapPreview(model) {
   const details = `${RAID_SECONDS / 60} 分钟 · ${currentMap.entries.length} 个入场区 · ${currentMap.exits.length} 个撤离点`
+  const mission = model.data.profile?.mission ?? 0
+  const [, goal, reward] = contracts[mission % contracts.length]
+  const brief = !model.data.room || model.data.room.phase === 'lobby'
+    ? `<div class="sw-contract"><strong>${goal}</strong><b>+${num(reward)}</b></div>`
+    : ''
   return `<section class="sw-map" ${canChoose(model.data) ? 'data-lobby="entries"' : ''} title="${details}" aria-label="峡谷水电站，${details}">
-    <h2>${icon('pin')}峡谷水电站</h2>
+    ${brief}<h2>${icon('pin')}峡谷水电站</h2>
     <span>${icon('clock')}${RAID_SECONDS / 60} 分钟</span></section>`
 }
 const sizes = ['', '单人', '双人', '三人']

@@ -1,6 +1,8 @@
 // Same route and greedy, grid-aware pickup order on both revisions.
 // No walking, enemies, vendor purchases or real user profiles.
 import { pathToFileURL } from 'node:url'
+import { extractionLevel } from '../../src/rules.js'
+import { evacuation } from '../../src/content/raidBalance.js'
 import { currentMap } from '../../src/content/maps/index.js'
 import { loadProfile } from '../../src/application/profile.js'
 import { newPlayer } from '../../src/simulation/player.js'
@@ -10,7 +12,7 @@ import { dispatch, loadCases, stream } from '../../src/dispatch.js'
 import { STEP } from '../../src/simulation/timing.js'
 
 const points = [1, 3, 5, 8]
-const cuts = [5000, 20000, 50000, 100000]
+const cuts = evacuation.steps.map(step => step.value)
 const round = n => Number(n.toFixed(3))
 function summarize(list) {
   const sorted = list.map(row=>row.value).sort((a,b)=>a-b)
@@ -20,7 +22,8 @@ function summarize(list) {
     p10: sorted[Math.floor(list.length * .1)],
     median: sorted[Math.floor(list.length * .5)],
     p90: sorted[Math.floor(list.length * .9)],
-    reached: cuts.map(value => round(sorted.filter(v => v >= value).length / list.length)),
+    reached: cuts.map((_, i) => round(list.filter(r => r.level > i).length / list.length)),
+    meanAward: mean('award'),
     meanItems: mean('items'),
     meanSeconds: mean('time'),
     threeItems: round(list.filter(row => row.items >= 3).length / list.length),
@@ -41,16 +44,22 @@ export function routes(samples = 1000, seed = 61214) {
     const boxes = loadCases(currentMap.containers,dispatch(Math.floor(rng()*4294967296)))
     for (const {order, results} of entries) {
       const p = newPlayer(profile)
-      let ticks = 0
+      let ticks = 0, sites = 0
       for (const [index, id] of order.entries()) {
         const box = {...boxes[id], contents:boxes[id].contents.slice()}
+        if (box.contents.length) sites++
         openContainer(box)
         while (box.revealed < box.contents.length) {
           const scan = advanceSearch(box,STEP)
           ticks++
           if (scan.id) storeLoot(p,scan.id)
         }
-        results[index+1]?.push({value:worth(p.bag),items:p.bag.length,time:ticks*STEP})
+        if (results[index+1]) {
+          const value = worth(p.bag)
+          const level = extractionLevel(value, sites)
+          results[index+1].push({ value, items: p.bag.length, time: ticks * STEP,
+            level, award: evacuation.steps[level-1]?.award ?? 0 })
+        }
       }
     }
   }

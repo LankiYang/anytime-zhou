@@ -104,7 +104,8 @@ test('地图坐标、地形、区域名称和扩展目录的整局掉落序列�
       ]),
     ]
   })
-  assert.equal(digest(runs), 'd327035dbf23bccb2b750584bd93480ace2822e7bd85cfa2411558409a945023')
+  // The extra supply and caliber-matched ammunition are deterministic.
+  assert.equal(digest(runs), '08ff4dfa5852c0217d1d0f38adf1811ea512432bdb2f7442e09f452ddd4937bc')
 })
 
 test('完整碰撞快照与当前地图身份、箱位和楼层一致', () => {

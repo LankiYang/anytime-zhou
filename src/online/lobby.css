@@ -567,3 +567,19 @@
 @media (max-width:365px) {
   #ops :is(.ws-top,.bc-page) .sw-queue b {display:none}
 }
+
+.sw-map .sw-contract {
+  position:absolute;
+  inset:0 0 auto;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:.4em;
+  padding:.42em .9em;
+  font-size:clamp(11px,.9em,18px);
+  background:linear-gradient(90deg,#06131df5,#06131daa);
+  color:#e6f4f6;
+  line-height:1.35;
+}
+.sw-contract strong {font-weight:500}
+.sw-contract b {color:#8ef6cf;font-variant-numeric:tabular-nums;white-space:nowrap}

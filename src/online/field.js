@@ -1,3 +1,4 @@
+import { guideExtraction } from './raidGuide.js'
 import { moveSender } from './moveSender.js'
 import { rucksack, textiles } from '../wardrobe.js'
 import { Group, MeshBasicMaterial } from 'three'
@@ -44,6 +45,7 @@ const own = [
   'escape',
   'precise',
   'impact',
+  'haul',
   'eliminated',
   'moduleOn',
   'shotsFired',
@@ -196,7 +198,7 @@ export function createField(raid, send, info) {
         p.hit = 0.19
         p.impactUntil = raid.time + (self.eliminated ? 1.1 : 0.68)
         sound.effect(self.eliminated ? 'kill' : 'hit')
-        if (self.eliminated && !arena) info('已击败干员，可搜索遗留背包')
+        if (self.eliminated && !arena) info(self.botKills > last.botKills ? '击败巡逻员，可搜索战利品' : '击败干员，可搜索遗留背包')
       }
       if (self.inventory !== last.inventory && self.bag.length > last.bag.length) sound.effect('pickup')
       if (self.power === 0 && last.power > 0) info('地下升降台已就绪')
@@ -233,6 +235,7 @@ export function createField(raid, send, info) {
     last = self
     raid.updateNearby(true)
     raid.panel = !raid.arena && nearbyRelay(p, relays)
+    if (snapshot.tick) guideExtraction(raid)
   }
   const movement = moveSender(send)
   const transmit = (input, force = false) => movement.transmit(input, p, raid.time, force)

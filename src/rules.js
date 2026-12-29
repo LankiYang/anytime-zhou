@@ -1,3 +1,4 @@
+import { evacuation } from './content/raidBalance.js'
 import { gearOf } from './kitCatalog.js'
 import { normalizeArenaStats } from './content/rank.js'
 import { childrenOf } from './equipmentCopies.js'
@@ -32,13 +33,45 @@ export function collected(p, win = true) {
     })
   return [...(win ? pick('bag') : []), ...pick('secured'), ...(win ? foundOnBody(p) : [])]
 }
+// The HUD, receipt and wallet use the same objective counters.
+function contract(name, hint, reward, target, measure) {
+  return [name, hint, reward, (p) => measure(p, collected(p)) >= target, target, measure]
+}
 export const contracts = [
-  ['初次返航', '搜获 3 件物资并撤离', 6500, (p) => collected(p).length >= 3],
-  ['清理管廊', '单局击败 2 名巡逻员并撤离', 12500, (p) => p.kills >= 2],
-  ['数据回收', '从控制中心带回水文数据库', 21000, (p) => collected(p).includes('core')],
-  ['深度搜索', '搜过 5 个容器后撤离', 17000, (p) => p.searches >= 5],
-  ['高价值运输', '搜获价值达到 35,000 的物资并撤离', 20000, (p) => worth(collected(p)) >= 35000],
+  contract('初次返航', '搜获 3 件物资并撤离', 6500, 3, (_, found) => found.length),
+  contract('清理管廊', '单局击败 2 名对手并撤离', 12500, 2, p => p.kills),
+  contract('数据回收', '从控制中心带回水文数据库', 21000, 1, (_, found) => Number(found.includes('core'))),
+  contract('深度搜索', '搜过 5 个容器后撤离', 17000, 5, p => p.searches),
+  contract('高价值运输', '搜获价值达到 35,000 的物资并撤离', 20000, 35000, (_, found) => worth(found)),
 ]
+
+export function extractionLevel(exposed, sites) {
+  let level = 0
+  for (const step of evacuation.steps) {
+    if (exposed < step.value || sites < step.sites) break
+    level++
+  }
+  return level
+}
+
+export function raidProgress(p, mission = 0, found = collected(p)) {
+  const safe = worth(collected(p, false))
+  const exposed = worth(found) - safe
+  const sites = p.siteSearches || 0
+  const level = extractionLevel(exposed, sites)
+  const award = evacuation.steps[level - 1]?.award ?? 0
+  const kills = p.kills || 0
+  const bots = Math.min(kills, p.botKills || 0)
+  const bounty = level ? Math.min(evacuation.bountyCap,
+    bots * evacuation.guard + (kills - bots) * evacuation.player) : 0
+  const [, , reward, , target, measure] = contracts[mission % contracts.length]
+  const progress = Math.min(target, measure(p, found) || 0)
+  const bonus = progress >= target ? reward : 0
+  const freight = freightPay(p, true)
+  return { safe, exposed, sites, level, award, bounty, progress, target, bonus, freight,
+    cash: award + bounty + bonus + freight }
+}
+
 export const upgrades = [
   ['扩容背包', '容量增加 4 格', 12000, 3, 'bag'],
   ['防护内衬', '初始护甲增加 15 点', 15000, 3, 'shield'],
@@ -93,11 +126,13 @@ export function settle(profile, p, win) {
   const found = collected(p, win)
   const recovered = win ? [...p.bag] : []
   recovered.push(...p.secured)
-  const contract = contracts[profile.mission % contracts.length]
-  const bonus = win && contract[3](p) ? contract[2] : 0
+  // Recompute at settlement. Never accept a quoted award from a client,
+  // a stale snapshot, a prior bag arrangement or an interrupted session.
+  const haul = win ? raidProgress(p, profile.mission, found) : null
+  const bonus = haul?.bonus ?? 0
   if (bonus) profile.mission++
-  const freight = freightPay(p, win)
-  profile.credits += bonus + freight
+  const freight = haul?.freight ?? 0
+  profile.credits += haul?.cash ?? 0
   let overflow = 0
   for (const key of win ? ['bag', 'secured'] : ['secured']) {
     for (const [i, id] of p[key].entries()) {
@@ -110,7 +145,12 @@ export function settle(profile, p, win) {
   if (win) profile.wins++
   profile.total += worth(found)
   const kit = finishKit(profile, p, win)
-  return { bonus, freight, recovered, found, value: worth(found), win, overflow, kit }
+  const rewards = haul?.award ? { award: haul.award, bounty: haul.bounty } : {}
+  if (!win && p.bag) {
+    const lost = worth(collected(p)) - worth(found)
+    if (lost) rewards.lost = lost
+  }
+  return { bonus, freight, ...rewards, recovered, found, value: worth(found), win, overflow, kit }
 }
 export function buy(profile, index) {
   if (!Number.isInteger(index) || !upgrades[index]) return false

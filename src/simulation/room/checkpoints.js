@@ -41,10 +41,10 @@ export function deployRoster(roster, persist, persistAll) {
 // Changes to a carried/secured copy and its source container form one
 // operation. Only mutating requests need rollback state or disk I/O.
 export function checkpointInteraction(seat, msg, boxes, persist, apply) {
-  const shared = msg.type === 'take' || msg.from === 'contents' || msg.src?.key === 'contents' || msg.dst?.key === 'contents'
+  const shared = msg.type === 'take' || msg.type === 'gather' || msg.from === 'contents' || msg.src?.key === 'contents' || msg.dst?.key === 'contents'
   const box = shared ? seat.focus : msg.type === 'open' ? boxes.get(msg.box) : null
   if (
-    !['take', 'use', 'equip', 'gear', 'swap', 'secure', 'restore', 'repack'].includes(msg.type) &&
+    !['take', 'gather', 'use', 'equip', 'gear', 'swap', 'secure', 'restore', 'repack'].includes(msg.type) &&
     !(box?.name === '机密箱' && !box.opened)
   )
     return apply()
@@ -69,6 +69,9 @@ export function checkpointInteraction(seat, msg, boxes, persist, apply) {
     'rounds',
     'magAmmo',
     'ammoLevel',
+    'reload',
+    'reloadEmpty',
+    'reloadTime',
     'armor',
     'maxArmor',
     'meds',

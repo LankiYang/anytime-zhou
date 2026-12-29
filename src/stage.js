@@ -618,11 +618,11 @@ export function createStage(render, state, { root = document.getElementById('ops
       render.draw(stage)
       return
     }
-    const x =
-      squad || solo
-        ? w * 0.5
-        : Math.max(1, root.querySelector('.doll')?.getBoundingClientRect().width || w * 0.25) * 0.405 +
-          (state.page === 'loadout' ? 0.039 : 0.018) * w
+    const doll = squad || solo ? null : root.querySelector('.doll')?.getBoundingClientRect()
+    const portraitBag = inventory && doll?.height > 0 && w <= h && w <= 900
+    const x = portraitBag ? doll.left + doll.width / 2
+      : squad || solo ? w * 0.5
+      : Math.max(1, doll?.width || w * 0.25) * 0.405 + (state.page === 'loadout' ? 0.039 : 0.018) * w
     const fit = state.page === 'loadout' ? Math.max(1, (1.49 * h) / w) : 1
     const length = solo ? 3.87 * (1 - 0.772 * zoom) : (squad ? 3.99 : 4.32) * (1 - zoom * 0.733) * fit
     const y = solo
@@ -631,7 +631,11 @@ export function createStage(render, state, { root = document.getElementById('ops
     const pitch = Math.max(angle - 0.054 * (1 - zoom), Math.asin(clamp((0.12 - y) / length, -1, 1)))
     camera.position.set(0, y + length * Math.sin(pitch), length * Math.cos(pitch))
     camera.lookAt(0, y, 0)
-    camera.setViewOffset(w, h, w * 0.5 - x, 0, w, h)
+    // Reframe the existing projection inside the portrait orbit area.
+    // Moving the camera back here would lose the operator in the scene fog.
+    const span = portraitBag ? doll.height / h : 1
+    const centerY = portraitBag ? doll.top + doll.height / 2 : h * .5
+    camera.setViewOffset(w * span, h * span, w * span / 2 - x, h * span / 2 - centerY, w, h)
     stage.focus = length
     room(t, zoom, yaw, { hall: squad || root.dataset.sw === 'home' })
     render.draw(stage)

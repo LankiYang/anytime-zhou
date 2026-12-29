@@ -1,0 +1,123 @@
+// UI integration with real, stepped local rooms. Inline the same template,
+// styles and panels as the game, leaving out the 3D scene and external I/O.
+// Use raid-recovery-browser for the combined WebGL and WebSocket test.
+import assert from 'node:assert/strict'
+import { mkdir, readFile } from 'node:fs/promises'
+import { build } from 'esbuild'
+import { chromium } from 'playwright-core'
+import { shortRaid, visible } from '../test/fixtures/raidLoop.js'
+import { EXIT_SECONDS, TICK_HZ } from '../src/simulation/timing.js'
+
+const out = 'output/online-test/raid-loop'
+await mkdir(out, { recursive: true })
+const template = await readFile('index.html', 'utf8')
+const styles = [...template.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(m => m[1])
+const css = (await Promise.all(styles.map(p => readFile(p, 'utf8')))).join('\n')
+const body = template.slice(0, template.indexOf('<div id="loading">'))
+  .replace(/<link rel="stylesheet"[^>]+>/g, '') + '<script src="/panels.js"></script></body></html>'
+const bundle = await build({
+  stdin: { resolveDir: process.cwd(), contents: `
+    import { createPanels } from './src/online/panels.js'
+    import { applyDevice } from './src/online/controls.js'
+    document.getElementById('hud').hidden = true
+    window.events = []
+    let seq = 0
+    const panel = createPanels(document.getElementById('online-panel'), {
+      send(type, fields) { window.events.push({type, fields}); return ++seq },
+    })
+    window.present = (frame, device) => {
+      applyDevice(device)
+      seq = frame.received
+      panel.show(frame.finished ? 'result' : 'bag', frame,
+        { persistent: true, playerName: '峡谷测试员' })
+    }
+  ` },
+  bundle: true, write: false, format: 'iife',
+})
+const errors = []
+const browser = await chromium.launch(process.env.CHROME_PATH
+  ? { executablePath: process.env.CHROME_PATH }
+  : { channel: 'chrome' })
+try {
+  for (const [width, height, device] of [[1440, 810, 'desktop'], [844, 390, 'mobile'], [390, 844, 'mobile']]) {
+    const touch = device === 'mobile'
+    const page = await browser.newPage({ viewport: { width, height }, isMobile: touch, hasTouch: touch })
+    page.setDefaultTimeout(30000)
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/*', route => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/') return route.fulfill({ contentType: 'text/html; charset=utf-8', body })
+      if (path === '/panels.js')
+        return route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: bundle.outputFiles[0].text })
+      if (/^\/assets\/[a-zA-Z0-9_-]+\.(?:png|jpg|webp)$/.test(path))
+        return route.fulfill({ path: '.' + path })
+      return route.abort()
+    })
+    await page.goto('http://room.test/', { waitUntil: 'domcontentloaded' })
+    await page.addStyleTag({ content: css })
+    const show = async frame => page.evaluate(([s, mode]) => window.present(s, mode), [frame, device])
+    const shot = label => page.screenshot({ path: out + '/' + width + '-' + label + '.png', animations: 'disabled' })
+    const visibleControl = async selector => {
+      const el = page.locator(selector).first()
+      await el.waitFor({ state: 'visible' })
+      const rect = await el.boundingBox()
+      assert.ok(rect.x >= -1 && rect.y >= -1 && rect.x + rect.width <= width + 1 && rect.y + rect.height <= height + 1,
+        width + ' ' + selector + ' ' + JSON.stringify(rect))
+      return el
+    }
+    const { start, step, room } = shortRaid({ exit: true })
+    const player = start()
+    assert.equal(player.send('open', { box: 'supply' }), 'queued')
+    step(1)
+    await show(player.read())
+    assert.ok(await page.locator('.rp-discovery').isHidden())
+    step(120)
+    const full = player.read()
+    await show(full)
+    const find = page.locator('.rp-discovery')
+    assert.match(await find.innerText(), /高价值.*18,600/s)
+    await shot('loot')
+    const button = await visibleControl('[data-room-action="all"]')
+    if (touch) await button.tap()
+    else await button.click()
+    const requests = await page.evaluate(() => window.events.splice(0))
+    assert.deepEqual(requests, [{ type: 'gather', fields: visible(full) }])
+    assert.equal(player.send(requests[0].type, requests[0].fields), 'queued')
+    step()
+    const after = player.read()
+    await show(after)
+    assert.match(await page.locator('[data-rp="hint"]').innerText(), /已收取 4 件物资.*29,680/)
+    assert.equal(after.self.haul.cash, 7400)
+    step(EXIT_SECONDS * TICK_HZ - room.tick)
+    await show(player.read())
+    await shot('exit')
+    const report = page.locator('.rp-results')
+    assert.match(await report.innerText(), /撤离成功.*带出奖励.*合约.*29,680.*7,400/s)
+    assert.equal(await report.locator('.rp-found').count(), 4)
+    await visibleControl('[data-room-action="lobby"]')
+    await visibleControl('[data-room-action="kit"]')
+    assert.ok(await report.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    const loss = shortRaid(), other = loss.start()
+    other.send('open', { box: 'supply' })
+    loss.step(121)
+    other.send('gather', visible(other.read()))
+    loss.step()
+    const { self } = other.read()
+    other.send('secure', { index: self.bag.indexOf('drive'), inventory: self.inventory })
+    loss.step()
+    other.send('abandon')
+    loss.step()
+    await page.reload()
+    await page.addStyleTag({ content: css })
+    await show(other.read())
+    await shot('loss')
+    assert.match(await report.innerText(), /未带出.*11,080.*安全箱新获估值.*18,600/s)
+    assert.equal(await report.locator('.rp-found').count(), 1)
+    await visibleControl('[data-room-action="lobby"]')
+    await page.close()
+    console.log(width + '×' + height, '揭晓、整批收取、成功撤离及安全箱保留通过')
+  }
+  assert.deepEqual(errors, [])
+} finally {
+  await browser.close()
+}

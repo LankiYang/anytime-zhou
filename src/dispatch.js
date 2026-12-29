@@ -1,5 +1,8 @@
 // A manifest belongs to a single expedition. Its seed survives equipment
 // previews, route edits and the transition from the lobby into the field.
+import { searchRules } from './content/raidBalance.js'
+import { ammoFor } from './content/ammunition.js'
+import { parts } from './kitCatalog.js'
 import { roomUse } from './roomPlans.js'
 import { roll, carriedMass } from './cargo.js'
 import { berthTime, ferryAt } from './coast.js'
@@ -41,7 +44,7 @@ export function dispatch(seed) {
 // used, even if another route was pinned. No bag space or cargo is spent.
 export function freightPay(p, win) {
   if (!win || !p.dispatch || p.shipments !== 3) return 0
-  return tallyPay + (p.departed === p.dispatch.destination ? p.dispatch.premium : 0)
+  return tallyPay + ((p.departed ?? p.atExit) === p.dispatch.destination ? p.dispatch.premium : 0)
 }
 export const carryLimit = 12
 export function restriction(exit, p) {
@@ -88,6 +91,42 @@ export function chance(c) {
     return c.name === '补给箱' ? 1 : 0.58
   return outer(c.x, c.z) ? 0.81 : 0.94
 }
+// Names and placement come from the public map. Only the room knows which
+// stocked box was picked. Keep empty cases, quest slots and all prior rolls.
+const entryCases = currentMap.entries.map(p => currentMap.containers
+  .filter(c => c.base === 0 && c.name !== '机密箱' && c.name !== '保险箱')
+  .map(c => ({ id: c.id, distance: Math.hypot(p.x-c.x, p.z-c.z) }))
+  .sort((a,b) => a.distance-b.distance)
+  .slice(0,searchRules.nearby)
+  .map(c => c.id))
+const starterAmmo = ammoFor({ weapon: 1 })
+function supplyCases(boxes, seed) {
+  const available = new Map()
+  const draw = stream(seed ^ 0x4247d2af)
+  for (const box of boxes) {
+    const id = containerId(box)
+    if (!id || box.opened || box.bonus || box.shipment || questByBox.has(id)) continue
+    if (box.name !== '医疗箱') available.set(id,box)
+    // A recovered gun can be put to work without finding a second random
+    // case of the same caliber. Never open the ammunition automatically.
+    const gun = box.contents.find(item => ['weapon','sidearm'].includes(parts[item]?.k))
+    if (gun) {
+      const { k, t } = parts[gun]
+      const ids = ammoFor({ [k]: t }, k)
+      if (!box.contents.some(item => ids.includes(item))) box.contents.push(ids[0])
+    }
+  }
+  for (const area of entryCases) {
+    const options = area.filter(id => available.has(id))
+    const id = options[Math.floor(draw() * options.length)]
+    const roll = draw()
+    if (!id) continue
+    const supply = roll < searchRules.gradeThree ? starterAmmo[2]
+      : roll < searchRules.gradeTwo ? starterAmmo[1] : roll < searchRules.gradeOne ? starterAmmo[0] : 'plate'
+    available.get(id).contents.push(supply)
+    available.delete(id)
+  }
+}
 export function loadCases(cases, manifest) {
   const rng = stream(manifest.seed ^ 0x1d63c76b)
   const candidates = []
@@ -112,7 +151,7 @@ export function loadCases(cases, manifest) {
     const set = nearby.filter(({ c }) => pick(c))
     if (set.length) candidates.push(set[Math.floor(rng() * set.length)].i)
   }
-  return cases.map((c, i) => {
+  const boxes = cases.map((c, i) => {
     const id = containerId(c)
     const room = c.room ?? stockRooms.get(id)
     const shipment = candidates.indexOf(i)
@@ -144,6 +183,8 @@ export function loadCases(cases, manifest) {
       scan: 0,
     }
   })
+  supplyCases(boxes, manifest.seed)
+  return boxes
 }
 
 export function escortLoops({ x, z }) {

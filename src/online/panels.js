@@ -1,3 +1,4 @@
+import { nextAward } from './raidGuide.js'
 import { ammunition, boxRounds } from '../content/ammunition.js'
 import { fitsAmmo } from '../simulation/ammo.js'
 import { gameMark } from '../branding.js'
@@ -72,14 +73,14 @@ const time = (s = 0) =>
   [Math.floor(s / 60), Math.floor(s % 60)].map((n) => String(Math.max(n, 0)).padStart(2, '0')).join(':')
 const action = (type, content, cls = '') =>
   `<button type="button" class="rp-button ${cls}" data-room-action="${type}">${content}</button>`
-const price = (v) => `<b class="rp-money">${currency(v)}</b>`
+const price = (v) => `<span class="rp-money">${currency(v)}</span>`
 const bar = (title) => `<header class="rp-header">
   <i class="rp-badge">${gameMark}</i><b>${title}</b><span>峡谷水电站</span>
   <span class="rp-seat" data-rp="seat"></span>
   <strong data-rp="clock"></strong>
 </header>`
 const metric = (label, value) => `<div><small>${label}</small><b>${value}</b></div>`
-const note = '<div class="rp-fine"></div>'
+const note = '<div class="rp-fine" data-rp="status"></div>'
 const inventory = () => `
 <header class="rp-header">
   <div class="sw-wordmark"><i>${gameMark}</i><b>随身装备<small>峡谷水电站</small></b></div>
@@ -212,35 +213,46 @@ function results(snapshot, again) {
   const exit = currentMap.exits.find((e) => e.id === r.departed)
   const tally = new Map()
   for (const id of r.found) tally.set(id, (tally.get(id) || 0) + 1)
+  const credited = (r.bonus || 0) + (r.freight || 0) + (r.award || 0) + (r.bounty || 0)
+  const payouts = [
+    r.award && '带出奖励 +' + num(r.award), r.bounty && '击败奖励 +' + num(r.bounty),
+    r.bonus && '合约 +' + num(r.bonus), r.freight && '货运 +' + num(r.freight),
+    r.verified && '验收单 ' + r.verified + ' 张',
+  ].filter(Boolean)
   const cards = Array.from(
-    tally,
+    [...tally].sort(([a, x], [b, y]) => byId[b].value * y - byId[a].value * x),
     ([id, count]) => `<div class="rp-found" style="--tone:${tone(id)}">
-    ${art(id)}<span>${esc(byId[id].name)} × ${count}</span>
+    ${art(id)}<span>${esc(byId[id].name)} × ${count}</span><small>${num(byId[id].value * count)}</small>
   </div>`,
   ).join('')
   return (
     bar(r.practice ? '自定义训练报告' : '行动报告') +
-    `<section class="rp-results ${r.win ? '' : 'rp-loss'}">
+    `<section class="rp-results rp-summary ${r.win ? '' : 'rp-loss'}">
+    <div class="rp-details rp-scroll">
     ${exit ? `<div class="rp-overline">${esc(exit.name)}</div>` : ''}
     <h1>${outcomes[r.reason] || (r.win ? '撤离成功' : '行动失利')}</h1>
     ${teamLine(snapshot)}
     ${r.earned ? `<div class="rp-fine rp-rewards">等级 ${r.earned.level}　·　经验 +${r.earned.xp}${r.earned.ticket ? '　·　抽奖券 +1' : ''}</div>` : ''}
-    ${r.bonus || r.freight || r.verified ? `<div class="rp-fine rp-rewards">${[r.bonus && `合约 +${price(r.bonus)}`, r.freight && `货运 +${price(r.freight)}`, r.verified && `验收单 ${r.verified} 张`].filter(Boolean).join('　·　')}</div>` : ''}
+    ${payouts.length ? `<div class="rp-fine rp-rewards">${payouts.join('　·　')}</div>` : ''}
+    ${r.lost ? `<div class="rp-fine rp-lost">未带出的新物资估值 ${num(r.lost)}　·　下局可将贵重品存入安全箱</div>` : ''}
+    ${r.overflow ? `<div class="rp-fine">仓库已满　·　${r.overflow} 件已转入待收取</div>` : ''}
     <div class="rp-stats">
       ${metric('行动用时', time(r.seconds))}
-      ${metric('击败', r.kills ?? 0)}
-      ${metric('搜索容器', r.searches ?? 0)}
-      ${r.practice ? metric('装备', '已保留') : metric('带出价值', price(r.value))}
+      ${metric('击败 / 搜索', (r.kills ?? 0) + ' / ' + (r.searches ?? 0))}
+      ${r.practice ? metric('装备', '已保留') : metric(r.win ? '带出物资估值' : '安全箱新获估值', price(r.value))}
+      ${r.practice ? metric('物资', '不带出') : metric('奖金入账', price(credited))}
     </div>
+    ${r.hits || r.shotsFired ? `<div class="rp-fine rp-combat">命中 ${r.hits ?? 0}　·　爆头 ${r.headshots ?? 0}　·　总伤害（含护甲） ${num(r.damageDealt)}　·　击败干员 ${Math.max(0, r.kills - (r.botKills ?? 0))}　巡逻员 ${r.botKills ?? 0}</div>` : ''}
     ${
       cards
         ? `<h2>${icon('crate')} ${r.win ? '新获物资' : '安全箱保留的新物资'}　${r.found.length} 件</h2>
-    <div class="rp-list rp-scroll">${cards}</div>`
+    <div class="rp-list">${cards}</div>`
         : r.practice ? '<p>训练物资不带出，仓库、战绩和合约进度保持不变。</p>'
         : r.reason === 'storage'
           ? ''
           : '<p>本局没有带出新物资</p>'
     }
+    </div>
     <div class="rp-result-foot">${action('lobby', '返回大厅')}
     ${again ? action('again', '再来一局 ' + icon('forward'), 'rp-go') : action('stash', '整理仓库') + action('kit', '出战配装 ' + icon('forward'), 'rp-go')}</div>
   </section>`
@@ -292,7 +304,7 @@ function selection(p, pick) {
   const medical = id === 'aid' || id === 'kit'
   const label = p.heal ? '治疗中' : p.hp >= p.maxHp ? '生命已满' : usable[id] + '　+55'
   const use = ammunition[id] ? (fitsAmmo(p, id)
-    ? action('use', `拆盒补充 ${boxRounds} 发`)
+    ? action('use', ammunition[id].level > p.ammoLevel && !p.heal ? '拆盒并换弹' : `拆盒补充 ${boxRounds} 发`)
     : '<button class="rp-button" disabled>当前武器不适配</button>') : medical && (p.heal || p.hp >= p.maxHp) ? `<button class="rp-button" disabled>${label}</button>` :
     usable[id] ? action('use', medical ? label : usable[id], medical ? 'rp-go' : '') : ''
   return `<div class="rp-row">
@@ -305,6 +317,7 @@ function selection(p, pick) {
 const searchPanel = (name, fallen) => `
   <h2>${icon('crate')} ${esc(name)} <small data-rp="progress"></small></h2>
   <div class="rp-scan" data-rp="scan"></div>
+  <div class="rp-discovery" data-rp="discovery" hidden></div>
   <div class="rp-box rp-scroll"><div class="${fallen ? 'rp-fallen' : 'sw-grid'}" style="--cols:4" data-rp="grid"></div></div>
   <div class="rp-source-foot">${action('close', '关闭容器')}${action('all', '全部收取', 'rp-go')}</div>`
 const atMap = ({ x, z }) => `left:${50 + x / 11}%;top:${50 + z / 11}%`
@@ -333,7 +346,7 @@ function fieldMap(p) {
 // not replace a button under a held pointer or reset scrolling.
 export function createPanels(root, { send, play, show: navigate, reconnect, abandon, lobby, again }) {
   let mode, snapshot, context, picked, request, batch, hint, revision, source, shown, closeQueued
-  let lastTap, gun, releaseInspector
+  let lastTap, gun, releaseInspector, discovery
   const packing = bindRaidPacking(root, {
     read: () => (mode === 'bag' && !request && !batch ? snapshot : null),
     issue,
@@ -374,8 +387,14 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
       [byId[id].name, '估值 ' + num(worth([id], [pos])), ...childrenOf(pos).map((c) => byId[c.id].name)].join(
         '　',
       )
+    const haul = p.haul
+    const goal = haul && nextAward(haul)
+    const money = haul && (haul.exposed || haul.safe || haul.cash)
+      ? '随身 ' + num(haul.exposed) + '　安全箱 ' + num(haul.safe) + '　撤离奖金 +' + num(haul.cash) +
+        (goal && !mobile() ? '　·　带出奖升至 ' + num(goal.award) + ' 还需 ' + [goal.value && '估值 ' + num(goal.value), goal.sites && '搜 ' + goal.sites + ' 箱'].filter(Boolean).join(' 和 ') : '')
+      : ''
     const help = mobile() ? '双击丢弃或拾取 · 长按拖动互换' : '双击丢弃或拾取　·　拖到目标上互换　·　Shift 旋转'
-    text('hint', active ? hint.message : detail || help)
+    text('hint', active ? hint.message : detail || money || help)
     if ($('hint').title !== (detail || '')) $('hint').title = detail || ''
     $('hint').classList.toggle('rp-alert', !!(active && hint.bad))
   }
@@ -399,8 +418,8 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     packing.check()
     return true
   }
-  // Send one item per acknowledged revision, waiting for any hidden cells.
-  // Skip pieces that do not fit. Another player's revision stops the batch.
+  // Take each visible wave in one request, even on a high-latency link.
+  // A different revision always stops the batch before another pickup.
   function advanceBatch() {
     const { search } = snapshot
     if (!batch || request) return
@@ -411,12 +430,17 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     }
     if (batch.index < search.items.length) {
       batch.remaining = search.total
-      issue('take', { box: search.id, index: batch.index, revision: search.revision })
+      batch.attempted = search.items.length
+      issue('gather', { box: search.id, count: batch.attempted, revision: search.revision, inventory: snapshot.self.inventory })
     } else if (search.items.length >= search.total) {
-      const { taken, index } = batch
+      const { taken, index, level, bonus } = batch
+      const gained = snapshot.self.haul?.exposed - batch.before
       batch = null
       const messages = []
-      if (taken) messages.push('已收取 ' + taken + ' 件物资')
+      if (taken) messages.push('已收取 ' + taken + ' 件物资' + (gained > 0 ? '　估值 +' + num(gained) : ''))
+      const haul = snapshot.self.haul
+      if (haul?.bonus && !bonus) messages.push('合约达成，撤离 +' + num(haul.cash))
+      else if (haul?.level > level) messages.push('带出奖励升至 ' + num(haul.award))
       if (index) messages.push('剩余物资无法放入')
       notify(messages.join('　') || '容器已空', !!index)
     }
@@ -429,7 +453,8 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     }
     if (mode !== 'bag' || !snapshot?.search || request || closeQueued) return
     const { id, revision } = snapshot.search
-    batch = { id, revision, index: 0, taken: 0 }
+    const haul = snapshot.self.haul
+    batch = { id, revision, index: 0, taken: 0, before: haul?.exposed, level: haul?.level, bonus: haul?.bonus }
     advanceBatch()
     drawSearch()
   }
@@ -440,17 +465,24 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     request = null
     if (batch) {
       if (code === 'ok') {
-        batch.taken++
         batch.revision++
-        // The last acknowledged pickup removes a ground pile in this tick.
-        if (!snapshot.search && batch.remaining === 1) {
+        if (snapshot.search && (snapshot.search.id !== batch.id || snapshot.search.revision !== batch.revision)) {
+          batch = null
+          notify(failures.stale, true)
+          return
+        }
+        const taken = batch.remaining - (snapshot.search?.total ?? 0)
+        batch.taken += Math.min(batch.attempted, taken)
+        batch.index = batch.attempted - taken
+        // A depleted ground pile is removed from the world in this tick.
+        if (!snapshot.search) {
           notify('已收取 ' + batch.taken + ' 件物资')
           batch = null
         }
         return
       }
       if (code === 'full') {
-        batch.index++
+        batch.index = batch.attempted
         return
       }
       batch = null
@@ -465,19 +497,22 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     }
     const done = destination === 'ground' ? '已丢到地面' : destination === 'collect' ? successful.take :
       type === 'swap' && part ? '配件已装入' : successful[type]
-    notify(ok ? type === 'use' && snapshot.self.heal ? '开始治疗　结束后恢复最多 55 点生命' : done : failures[code] || '操作未完成，请重新选择', !ok)
+    const effect = type === 'use' && snapshot.self.heal ? '开始治疗　结束后恢复最多 55 点生命'
+      : type === 'use' && snapshot.self.reload ? '已拆盒，正在换弹' : done
+    notify(ok ? effect : failures[code] || '操作未完成，请重新选择', !ok)
   }
   function drawSearch() {
     const { search, self: p } = snapshot
     const next = search?.id ?? 'map'
     if (source !== next) {
       source = next
+      discovery = null
       $('source').classList.toggle('rp-spoils', !!search?.fallen)
       if (search) {
         const name =
           caseTitle(boxes.get(search.id)) ||
           snapshot.containers.find((c) => c.id === search.id)?.name ||
-          '干员背包'
+          (search.fallen ? '干员背包' : '物资箱')
         $('source').innerHTML = searchPanel(search.fallen ? '战利品' : name, search.fallen)
       } else $('source').innerHTML = fieldMap(p)
       shown = 0
@@ -489,7 +524,7 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     text(
       'progress',
       scanning
-        ? '搜索中　已发现 ' + items.length + ' 件，共 ' + total + ' 件'
+        ? '搜索中　' + items.length + ' / ' + total
         : total
           ? '搜索完毕　' + total + ' 件'
           : '容器已空',
@@ -497,6 +532,19 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     $('scan').classList.toggle('rp-working', scanning)
     const grid = $('grid')
     const changed = revision !== search.revision
+    if (changed || shown !== items.length) {
+      for (let i = changed ? 0 : shown; i < items.length; i++) {
+        const id = items[i]
+        const value = worth([id], [layout?.[i]])
+        if (discovery && discovery.value >= value) continue
+        discovery = { id, value }
+        const line = $('discovery')
+        line.hidden = false
+        line.style.setProperty('--tone', tone(id))
+        line.classList.toggle('rp-rare', value >= 10000)
+        line.innerHTML = '<span>' + (value >= 10000 ? '高价值' : '已发现') + ' · ' + esc(byId[id].name) + '</span>' + price(value)
+      }
+    }
     if (changed) {
       revision = search.revision
       shown = 0
@@ -612,12 +660,12 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     advanceBatch()
     packing.check()
 
-    render('vitals', [p.hp, p.armor, p.meds, Math.ceil(p.heal * 2.25), p.ammo, p.reserve].join('/'), () =>
+    render('vitals', [p.hp, p.armor, p.meds, Math.ceil(p.heal * 2.25), p.ammo, p.reserve, p.ammoLevel].join('/'), () =>
       [
         metric('生命', Math.ceil(p.hp)),
         metric('护甲', Math.ceil(p.armor)),
         metric(p.heal ? '治疗中' : '急救包', p.heal ? Math.ceil(p.heal * 2.25) + ' 秒' : p.meds),
-        metric('弹量', p.ammo + '　备 ' + p.reserve),
+        metric(p.ammoLevel ? p.ammoLevel + ' 级弹' : '弹量', p.ammo + '　备 ' + p.reserve),
       ].join(''),
     )
     const appearance = p.cosmetics ?? appearanceOf(p)
@@ -644,7 +692,7 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     if (!mode) return
     snapshot = state
     context = { ...context, ...info }
-    const note = root.querySelector('.rp-fine:not(.rp-rewards)')
+    const note = $('status')
     if (note && context.practice) note.textContent = '自定义训练 · 装备不消耗，物资不带出'
     else if (note && context.persistent)
       note.textContent = context.code

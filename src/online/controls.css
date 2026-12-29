@@ -135,3 +135,26 @@
  .cs-keygrid kbd{padding:.18em .52em}
  .cs-columns>div:first-child{position:sticky;top:1em;align-self:start}
 }
+
+/* Keep the two compact lines between the left and right thumb controls. */
+[data-device=mobile] #hud:not(.trial) .task:has(#haul:not([hidden])) {
+  display: block;
+  top: max(9vh, 34px);
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  pointer-events: none;
+}
+[data-device=mobile] #hud .task > :not(#haul) { display: none; }
+[data-device=mobile] #hud #haul {
+  font-size: clamp(10px, 1.46vw, 13px);
+  margin: 0;
+  padding: .28em .82em;
+  border-right: none;
+  background: linear-gradient(90deg, transparent, #061924b5 13% 87%, transparent);
+  white-space: nowrap;
+}
+@media (orientation: portrait) {
+  [data-device=mobile] #hud:not(.trial) .task:has(#haul:not([hidden])) { top: 11vh; }
+}

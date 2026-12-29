@@ -1,3 +1,6 @@
+import { num } from './currency.js'
+import { nextAward } from './online/raidGuide.js'
+import { EXIT_SECONDS } from './simulation/timing.js'
 import { keyHint, keyName, mobile } from './online/controls.js'
 import { activeGear, usingRifle } from './simulation/weaponSlots.js'
 import { findTraversal } from './simulation/traversal.js'
@@ -42,7 +45,7 @@ export function set(id, text) {
 }
 export const clock = (t) =>
   String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(Math.floor(t % 60)).padStart(2, '0')
-export const cash = (v) => v.toLocaleString('en-US')
+export const cash = num
 const tacticalBlue = '#58c5f5'
 const tau = PI * 2
 const markerPos = new V()
@@ -130,6 +133,7 @@ export class HUD {
     for (const id of [
       'contract',
       'objective',
+      'haul',
       'zone',
       'timer',
       'life',
@@ -379,6 +383,22 @@ export class HUD {
     const goal = nextProject(profile)
     const delivery = p.dispatch && (this.raid.via?.freight || p.shipments === 3)
     const task = delivery ? p.dispatch.name + '　' + p.shipments + ' 件，共 3 件' : contract[0]
+    const haul = !trial && !arena && !this.raid.practice && p.haul
+    setHidden(n.haul, !haul)
+    if (haul) {
+      const next = nextAward(haul)
+      const small = mobile()
+      const route = selectedExit && !this.raid.via && !exitStatus(selectedExit,p,this.raid.power)
+        ? selectedExit.id + ' 点 ' + Math.round(distance(p,selectedExit)) + ' m' : ''
+      const tip = next ? [next.sites && '再搜 ' + next.sites + ' 箱', next.value && '差 ' + cash(next.value)]
+        .filter(Boolean).join(' · ') + '　奖励升至 ' + cash(next.award) : '已达最高档'
+      const summary = haul.exposed || haul.safe || haul.cash
+        ? '随身 ' + cash(haul.exposed) + '　' + (haul.cash ? '<b>撤离 +' + cash(haul.cash) + '</b>' : '安全箱 ' + cash(haul.safe))
+        : '搜物资 · 带出有奖'
+      const step = delivery ? task : haul.bonus ? '合约达成' : contract[0] + ' ' + cash(haul.progress) + '/' + cash(haul.target)
+      setNode(n.haul, (small ? '<span>' + step + (route ? ' · ' + route : '') + '</span>' : '') +
+        summary + (!small && haul.exposed ? '<span>' + tip + '</span>' : ''))
+    }
     if (this.radarTimer) setHidden(this.radarTimer, !!arena)
     if (this.bagQuick) setHidden(this.bagQuick, !!arena)
     if (arena) {
@@ -393,8 +413,11 @@ export class HUD {
       setNode(n.contract, `${arena.ranked ? '1v1 排位赛' : '1v1 竞技场'}　·　第 ${rNum} 回合`)
       setNode(n.objective, `${arena.loadoutName}<br><span class="field-goal">${ptStatus}</span>`)
     } else {
-      setNode(n.contract, this.raid.practice ? '自定义训练' : (this.raid.squad ? '小队行动' : '撤离行动') + ' · ' + task)
-      const goalNote = goal
+      const count = haul && !delivery ? haul.bonus ? '　✓ 已达成' : '　' + cash(haul.progress) + '/' + cash(haul.target) : ''
+      setNode(n.contract, this.raid.practice ? '自定义训练' : (this.raid.squad?.length > 1 ? '小队行动' : '撤离行动') + ' · ' + task + count)
+      const goalNote = selectedExit && !this.raid.via
+        ? selectedExit.id + ' · ' + selectedExit.name + '　' + (exitStatus(selectedExit,p,this.raid.power) || Math.round(distance(p,selectedExit)) + ' m')
+        : goal
         ? stampName(goal.site) + (p.inspections?.includes(goal.site) ? ' · 已登记' : ' · '+keyName('KeyM')+' 规划路线')
         : '已击败 ' + p.kills + '　·　搜索 ' + p.searches + '　·　'+keyName('KeyM')+' 规划撤离'
       setNode(
@@ -402,7 +425,7 @@ export class HUD {
         this.raid.practice ? '装备不消耗，物资不带出<br>已击败 ' + p.kills + '　·　搜索 ' + p.searches :
         (delivery
           ? p.dispatch.site + '　·　' + p.dispatch.destination + ' 点额外 +' + cash(p.dispatch.premium)
-          : contract[1]) +
+          : haul?.bonus ? '成功撤离领取合约奖励 +' + cash(haul.bonus) : contract[1]) +
           '<br><span class="field-goal">' +
           goalNote +
           '</span>',
@@ -660,7 +683,12 @@ export class HUD {
     const jumpHint = ledge ? keyHint('Space') + (ledge.vault ? '翻越' : '攀爬') : ''
     const inspect = near ? desks.findIndex((i) => crates[i] === near) : -1
     let hint = ''
-    if (p.escape) hint = '撤离中　' + (5 - p.escape).toFixed(1) + ' s'
+    setClass(n.hint, 'departing', !!p.escape)
+    if (p.escape) {
+      const left = Math.max(0, EXIT_SECONDS - p.escape)
+      setVar(n.hint, '--evac', Math.round(100 * (1-left/EXIT_SECONDS)) + '%')
+      hint = '留在撤离区　' + left.toFixed(1) + ' s' + (haul?.cash ? '　+' + cash(haul.cash) : '')
+    }
     else if (p.reload) hint = '更换弹匣　' + (p.reload * p.reloadTime).toFixed(1) + ' s'
     else if (p.heal) hint = '正在急救　' + (p.heal * 2.25).toFixed(1) + ' s'
     else if (this.raid.blocked) hint = this.raid.blocked

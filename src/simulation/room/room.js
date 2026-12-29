@@ -155,6 +155,7 @@ export function createRoom({
     if (!practice && !arenaCtrl && !member?.raider) issueRelief(profile, p)
     const seat = {
       before,
+      practice,
       deployed: deployedCopies(p),
       saving: null,
       profile,

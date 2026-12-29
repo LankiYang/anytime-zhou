@@ -130,6 +130,8 @@ export class Raid {
     this.flashDir = 0
     this.slideDir = new V()
     this.selectedExit = null
+    this.autoExit = null
+    this.routeChosen = false
     for (const drop of this.drops ?? []) if (drop.node) this.render.scene.remove(drop.node)
     this.drops = []
     this.routeTo = null
@@ -343,6 +345,7 @@ export class Raid {
     this.clearBoxTarget(box)
     if (openContainer(box)) {
       this.p.searches++
+      if (this.crates?.includes(box)) this.p.siteSearches = (this.p.siteSearches ?? 0) + 1
       if (box.shipment) this.p.shipments++
       this.sound.effect('open')
     }

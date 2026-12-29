@@ -1,3 +1,4 @@
+import { nearestExit } from './online/raidGuide.js'
 import { mapPoint, zoomMap, minMapZoom, panMap, onMap, hoverNote, shipmentPlan } from './atlas.js'
 import { drawMenu } from './menu.js'
 import { el } from './hud.js'
@@ -72,6 +73,16 @@ export function bindMap(state, act, info) {
     { passive: false },
   )
   function action(action, i) {
+    if (action === 'nearest') {
+      const exit = nearestExit(raid.p,raid.power)
+      if (!exit) return info('目前没有可用的撤离点')
+      action = 'route'
+      i = exits.indexOf(exit)
+    }
+    if (['route', 'unpin', 'pin', 'freight', 'relay', 'hatch', 'cert'].includes(action)) {
+      raid.routeChosen = true
+      raid.autoExit = null
+    }
     if (action === 'entry' && state.returnTo === 'ready') {
       raid.entry = i
       Object.assign(raid.p, { pitch: 0.062 }, entries[i])

@@ -1,3 +1,4 @@
+import { EXIT_SECONDS } from './simulation/timing.js'
 import { keyHint, mobile } from './online/controls.js'
 import { areaLabel } from './valley.js'
 import { filters, tallyPay } from './dispatch.js'
@@ -94,7 +95,8 @@ export function drawMenu(state) {
             raid.entry,
           )
         : '') +
-      '<div class="atlasTop"><h2>撤离路线</h2><span>出口直线距离　·　停留 5 秒</span></div>' +
+      '<div class="atlasTop"><h2>撤离 · 停留 ' + EXIT_SECONDS + ' 秒</h2>' +
+      button('nearest', '标记就近开放点', 'quick-exit') + '</div>' +
       '<div class="exitList">' +
       exits
         .map((e, i) =>

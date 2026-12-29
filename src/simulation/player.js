@@ -62,6 +62,7 @@ export function newPlayer(profile, spawn = entries[0]) {
     ...(profile.career?.copySkins && !profile.wornSkins ? { copySkins: { ...profile.career.copySkins } } : {}),
     collection: rackOf(profile),
     searches: 0,
+    siteSearches: 0,
     shipments: 0,
     departed: null,
     kills: 0,

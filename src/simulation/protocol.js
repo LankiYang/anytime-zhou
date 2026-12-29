@@ -28,6 +28,7 @@ const schema = {
   calibrate: { box: ref, index: (n) => index(n) && n < DIAL_COLUMNS },
   close: {},
   take: { box: ref, index, revision: index },
+  gather: { box: ref, count: n => index(n) && n > 0, revision: index, inventory: index },
   repack: { index, from: carrier, ...placement },
   equip: { index, inventory: index },
   gear: {},

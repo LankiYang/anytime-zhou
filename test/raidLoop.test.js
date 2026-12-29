@@ -1,0 +1,262 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { shortRaid, visible } from './fixtures/raidLoop.js'
+import { storeLoot, worth } from '../src/cargo.js'
+import { command, isCommand } from '../src/simulation/protocol.js'
+import { gatherLoot, advanceSearch, openContainer } from '../src/simulation/loot.js'
+import { registerSearch } from '../src/simulation/room/inventory.js'
+import { EXIT_SECONDS, TICK_HZ } from '../src/simulation/timing.js'
+import { raidProgress } from '../src/rules.js'
+import { guideExtraction, nearestExit, nextAward } from '../src/online/raidGuide.js'
+import { exits } from '../src/content/maps/index.js'
+import { exitStatus } from '../src/basin.js'
+
+function act(step, a, type, fields = {}, code = 'ok') {
+  const seq = a.read().received + 1
+  assert.equal(a.send(type, fields), 'queued')
+  step()
+  const frame = a.read()
+  assert.deepEqual(frame.receipts.at(-1), { seq, code })
+  return frame
+}
+function supply(step, a) {
+  act(step, a, 'open', { box: 'supply' })
+  step(120)
+  return act(step, a, 'gather', visible(a.read()))
+}
+
+test('同一批次只转移请求时可见的格子，也不能伪造价格、掉落或数量', () => {
+  const { start, step } = shortRaid()
+  const a = start()
+  const view = act(step, a, 'open', { box: 'supply' })
+  const request = { ...visible(view), count: 1 }
+  for (const patch of [{ count: 0 }, { count: 1.5 }, { count: -1 }, { cash: 10 }, { items: ['gold'] }, { to: 'safe' }])
+    assert.equal(isCommand(command('loop', 2, 'gather', { ...request, ...patch })), false)
+  act(step, a, 'gather', request, 'hidden')
+  step(28)
+  const seen = a.read()
+  assert.equal(seen.search.items.length, 1)
+  step(57)
+  const more = a.read().search.items
+  assert.ok(more.length > 1)
+  const { self, search } = act(step, a, 'gather', request)
+  assert.deepEqual(self.bag, seen.search.items)
+  assert.deepEqual(search.items, more.slice(1))
+  assert.equal(search.revision, 1)
+  act(step, a, 'gather', { ...request, revision: 1 }, 'stale')
+  act(step, a, 'close')
+  act(step, a, 'gather', request, 'out-of-range')
+})
+
+test('两个玩家同帧收取同一箱，一次库存变更且只交付给一人', () => {
+  const { start, step } = shortRaid()
+  const a = start(), b = start('B')
+  for (const p of [a, b]) assert.equal(p.send('open', { box: 'supply' }), 'queued')
+  step(120)
+  const items = a.read().search.items
+  assert.equal(items.length, 4)
+  assert.deepEqual(items, b.read().search.items)
+  for (const p of [a, b]) assert.equal(p.send('gather', visible(p.read())), 'queued')
+  step()
+  const [x, y] = [a.read(), b.read()]
+  assert.deepEqual([x, y].map(s => s.receipts.at(-1).code).sort(), ['ok', 'stale'])
+  assert.deepEqual([...x.self.bag, ...y.self.bag].sort(), items.sort())
+  assert.equal(x.self.inventory + y.self.inventory, 1)
+  assert.equal(x.search.revision, 1)
+  assert.equal(y.search.total, 0)
+  assert.equal(x.players[0].haul, undefined)
+  assert.equal(y.players[0].haul, undefined)
+  x.self.haul.exposed = -1
+  assert.ok(a.read().self.haul.exposed >= 0)
+})
+
+test('一格空位时优先单位价值，锁定和未揭晓物品留在原处，满包不改版本', () => {
+  const player = { bag: [], layout: { bag: [] }, capacity: 12 }
+  while (player.bag.length < 100 && storeLoot(player, 'wire')) { /* fill */ }
+  assert.ok(player.bag.length > 0 && player.bag.length < 100)
+  player.bag.pop()
+  player.layout.bag.pop()
+  const box = {
+    contents: ['wire', 'watch', 'drive', 'gold'], opened: true, revealed: 3, revision: 0,
+    layout: { contents: [0, 1, 2, 3].map(x => ({ x, y: 0 })) },
+  }
+  box.layout.contents[2].locked = true
+  assert.equal(gatherLoot(player, box, 3, 0), 'ok')
+  assert.equal(player.bag.at(-1), 'watch')
+  assert.deepEqual(box.contents, ['wire', 'drive', 'gold'])
+  assert.equal(box.layout.contents[1].locked, true)
+  assert.equal(box.revealed, 2)
+  assert.equal(gatherLoot(player, box, 2, 1), 'full')
+  assert.equal(box.revision, 1)
+  assert.equal(box.contents.length, 3)
+})
+
+test('取走第一格只获得一次加速，反复开箱、散落和遗留背包不能刷带出档位', () => {
+  const box = { id: 'x', contents: ['wire', 'wire'] }
+  const p = { searches: 0, bag: [], layout: { bag: [] }, capacity: 12 }
+  openContainer(box)
+  assert.equal(advanceSearch(box, .24).id, 'wire')
+  assert.equal(gatherLoot(p, box, 1, 0), 'ok')
+  assert.ok(advanceSearch(box, .24).progress < 1)
+  assert.equal(advanceSearch(box, .15).id, 'wire')
+  const seat = { p, searched: new Set() }, searching = new Set()
+  for (const entry of [box, box, { ...box, id: 'y', dynamic: true }, { ...box, id: 'z', fallen: true },
+    { ...box, id: 'w', loose: true }, { ...box, id: 'empty', contents: [] }]) {
+    seat.focus = entry
+    registerSearch(seat, searching)
+  }
+  assert.equal(p.siteSearches, 1)
+})
+
+test('存档失败回滚整批物品、箱版本、拆盒和换弹状态，再次请求只结算一次', () => {
+  let save = true
+  const { start, step } = shortRaid({ persist: () => save })
+  const a = start()
+  act(step, a, 'open', { box: 'supply' })
+  step(120)
+  const before = a.read(), request = visible(before)
+  const original = structuredClone(a.profile.pending)
+  save = false
+  const failed = act(step, a, 'gather', request, 'storage')
+  assert.deepEqual(failed.search, before.search)
+  assert.deepEqual(failed.self.bag, [])
+  assert.equal(failed.self.inventory, before.self.inventory)
+  assert.deepEqual(failed.self.haul, before.self.haul)
+  assert.deepEqual(a.profile.pending, original)
+  save = true
+  const { self: s } = act(step, a, 'gather', request)
+  assert.equal(s.bag.length, 4)
+  assert.equal(s.ammoLevel, 1)
+  assert.equal(s.reload, 0)
+  const use = { key: 'bag', index: s.bag.indexOf('ammo556_3'), inventory: s.inventory }
+  save = false
+  const rolled = act(step, a, 'use', use, 'storage').self
+  for (const key of ['bag', 'inventory', 'haul', 'ammo', 'reserve', 'reload', 'ammoLevel', 'action'])
+    assert.deepEqual(rolled[key], s[key], key)
+  save = true
+  const upgrading = act(step, a, 'use', use).self
+  assert.ok(upgrading.reload > 0)
+  assert.equal(upgrading.ammoLevel, 1)
+  assert.equal(upgrading.haul.exposed, s.haul.exposed - worth(['ammo556_3']))
+  step(180)
+  const after = a.read().self
+  assert.equal(after.ammoLevel, 3)
+  assert.equal(after.ammo + after.reserve, s.ammo + s.reserve + 30)
+  assert.equal(after.bag.length, 3)
+})
+
+test('撤离前调整安全箱实时改变风险和奖励，撤离收据、存档重试和重连金额一致', () => {
+  let save = true
+  const { start, step, room } = shortRaid({ exit: true, persist: () => save })
+  const a = start(), credits = a.profile.credits
+  let { self } = supply(step, a)
+  assert.equal(self.haul.cash, 7400)
+  assert.equal(self.haul.progress, 3)
+  act(step, a, 'open', { box: 'cache' })
+  step(38)
+  self = act(step, a, 'gather', visible(a.read())).self
+  assert.equal(self.haul.level, 2)
+  assert.equal(self.haul.cash, 8700)
+  const expected = self.haul
+  self = act(step, a, 'secure', { index: self.bag.indexOf('gold'), inventory: self.inventory }).self
+  assert.equal(self.haul.safe, worth(['gold']))
+  assert.equal(self.haul.cash, 7400)
+  self = act(step, a, 'restore', { index: self.secured.indexOf('gold'), inventory: self.inventory }).self
+  assert.deepEqual(self.haul, expected)
+  save = false
+  step(EXIT_SECONDS * TICK_HZ - room.tick)
+  assert.equal(room.settled('A'), false)
+  assert.equal(a.profile.credits, credits)
+  save = true
+  step(20)
+  const { result } = a.read()
+  assert.equal(result.win, true)
+  assert.equal(result.value, expected.exposed + expected.safe)
+  assert.equal(result.bonus + result.award + result.bounty + result.freight, expected.cash)
+  assert.equal(a.profile.credits, credits + expected.cash)
+  assert.equal(a.profile.mission, 1)
+  const again = room.connect('A')
+  step(30)
+  assert.deepEqual(again.read().result, result)
+  assert.equal(a.profile.credits, credits + expected.cash)
+})
+
+test('未撤离只保留安全箱，不支付奖金。自定义训练完全隔离', () => {
+  for (const practice of [false, true]) {
+    const { start, step } = shortRaid({ practice })
+    const a = start(), credits = a.profile.credits
+    const { self } = supply(step, a)
+    const packed = act(step, a, 'secure', { inventory: self.inventory, index: self.bag.indexOf('watch') }).self
+    const { result } = act(step, a, 'abandon')
+    assert.equal(result.win, false)
+    assert.equal(a.profile.credits, credits)
+    assert.equal(a.profile.mission, 0)
+    assert.equal(result.award, undefined)
+    if (practice) {
+      assert.equal(packed.haul, undefined)
+      assert.deepEqual(result.found, [])
+      assert.equal(result.lost, undefined)
+    } else {
+      assert.equal(result.lost, packed.haul.exposed)
+      assert.deepEqual(result.found, ['watch'])
+      assert.equal(result.value, packed.haul.safe)
+    }
+  }
+})
+
+test('自带物资和安全箱不计入档位，击败奖励有上限，按最终持有量选最高一档', () => {
+  const p = { bag: ['core', 'gold'], secured: ['drive'], layout: { bag: [{ brought: true }, {}] },
+    kills: 2, botKills: 1, siteSearches: 0 }
+  const zero = raidProgress(p, 1)
+  assert.equal(zero.award, 0)
+  assert.equal(zero.bounty, 0)
+  assert.equal(zero.exposed, worth(['gold']))
+  assert.equal(zero.safe, worth(['drive']))
+  assert.equal(zero.bonus, 12500)
+  assert.deepEqual(nextAward(zero), { value: 0, sites: 1, award: 900 })
+  p.siteSearches = 2
+  const tier2 = raidProgress(p)
+  assert.equal(tier2.award, 2200)
+  assert.equal(tier2.bounty, 1300)
+  p.bag.push('gold')
+  p.siteSearches = 3
+  assert.equal(raidProgress(p).award, 4000)
+  p.kills = 6
+  p.bag.push('core')
+  p.siteSearches = 4
+  const top = raidProgress(p)
+  assert.equal(top.award, 6500)
+  assert.equal(top.bounty, 2000)
+  assert.equal(nextAward(top), null)
+})
+
+test('路线跳过有条件的关闭出口，尊重手动路线、清除、训练和临近超时', () => {
+  const p = { x: 1, z: 2, y: 0, bag: [], secured: [], clock: 1600, haul: { level: 1, bonus: 0 } }
+  const open = { id: 'A', x: 35, z: 0 }
+  const pass = { ...open, x: 1, mode: 'pass' }
+  const power = { ...open, x: 2, mode: 'power' }
+  const options = [pass, power, { ...open, x: 1, base: -6 }, { ...open, x: 1, mode: 'ferry' }, open]
+  assert.equal(nearestExit(p, -1, options), open)
+  assert.equal(nearestExit(p, 0, options), power)
+  p.secured.push('pass')
+  assert.equal(nearestExit(p, -1, options), pass)
+  p.secured = []
+  const raid = { p, power: -1 }
+  assert.equal(guideExtraction(raid), undefined)
+  p.haul.level = 2
+  const exit = guideExtraction(raid)
+  assert.ok(exits.includes(exit))
+  assert.ok(!exitStatus(exit, p, raid.power))
+  assert.equal(raid.selectedExit, exit)
+  raid.autoExit = raid.selectedExit = pass
+  assert.equal(guideExtraction(raid), exit)
+  for (const patch of [{ routeChosen: true }, { practice: true }, { trial: true }, { arena: {} },
+    { waypoint: open }, { via: open }, { queue: [open] }, { selectedExit: open }]) {
+    const r = { p, power: -1, ...patch }
+    assert.equal(guideExtraction(r), undefined)
+    assert.equal(r.selectedExit, patch.selectedExit)
+  }
+  p.haul.level = 0
+  p.clock = 180
+  assert.equal(guideExtraction({ p, power: -1 }), exit)
+})

@@ -932,3 +932,75 @@
     padding-block: 0.2em 0.35em;
   }
 }
+
+/* The server has revealed these slots. The best find remains visible while
+   the player packs it, even when the shared container is emptied. */
+#online-panel .rp-discovery:not([hidden]) {
+  flex: none;
+  display: flex;
+  gap: .55em;
+  justify-content: space-between;
+  align-items: baseline;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 14%, transparent), transparent);
+  border-left: 2px solid var(--tone);
+  padding: .52em .75em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+#online-panel .rp-discovery > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#online-panel .rp-discovery .rp-money {
+  font-weight: 700;
+}
+#online-panel .rp-rare { color: var(--rp-gold); }
+@media (prefers-reduced-motion: no-preference) {
+  #online-panel .rp-rare > span { animation: rp-found .48s ease-out; }
+  @keyframes rp-found {
+    from { color: white; text-shadow: 0 0 10px var(--tone); }
+    to { text-shadow: 0 0 0 transparent; }
+  }
+}
+#online-panel .rp-results .rp-fine {
+  padding: .46em 0;
+  letter-spacing: .025em;
+  border: 0;
+  font-size: .98em;
+}
+#online-panel .rp-results .rp-rewards { color: var(--rp-aqua); }
+#online-panel .rp-results .rp-lost { color: #ffc4a3; }
+#online-panel .rp-results .rp-combat { margin-bottom: .65em; color: #c1d4dc; }
+#online-panel .rp-results .rp-stats { margin-bottom: .8em; }
+#online-panel .rp-found small { color: var(--rp-gold); }
+#online-panel .rp-summary { overflow: hidden; }
+#online-panel .rp-summary .rp-result-foot { flex: none; }
+#online-panel .rp-details { overscroll-behavior: contain; }
+@media (max-height: 520px) {
+  #online-panel .rp-results { padding: .9em 1.4em 0; }
+  #online-panel .rp-results .rp-fine { padding: .28em 0; }
+  #online-panel .rp-results .rp-result-foot { padding-block: .52em; }
+  #online-panel .rp-summary .rp-overline { float: right; margin-top: .5em; }
+  #online-panel .rp-summary h1 { font-size: 1.85em; margin: 0 0 .18em; }
+  #online-panel .rp-summary .rp-stats { padding: .5em .3em; margin: .4em 0; }
+  #online-panel .rp-summary .rp-stats b { font-size: 1.22em; }
+  #online-panel .rp-summary .rp-combat { margin: 0; }
+  #online-panel .rp-summary .rp-list { margin-top: .46em; }
+  #online-panel .rp-summary .rp-found {
+    width: calc(25% - .45em);
+    display: grid;
+    grid-template-columns: 2.9em minmax(0, 1fr);
+    gap: 0 .3em;
+    padding: .4em;
+  }
+  #online-panel .rp-summary .rp-found > :first-child { height: 2.6em; width: 2.6em; grid-row: span 2; }
+  #online-panel .rp-summary .rp-found span { min-width: 0; }
+}
+@media (max-width: 630px) {
+  #online-panel .rp-results { padding-inline: 1.1em; }
+  #online-panel .rp-results .rp-stats { grid-template-columns: 1fr 1fr; row-gap: .8em; }
+  #online-panel .rp-results .rp-stats > div:nth-child(odd) { border-left: 0; }
+  #online-panel .rp-results .rp-found { width: calc(33.333% - .4em); }
+  #online-panel .rp-results .rp-result-foot { padding: .7em 0; gap: .5em; }
+  #online-panel .rp-results .rp-result-foot .rp-button { min-width: 0; padding: .6em .75em; }
+}

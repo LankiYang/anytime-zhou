@@ -1,3 +1,5 @@
+import { evacuation } from '../content/raidBalance.js'
+import { num } from '../currency.js'
 import { items } from '../cargo.js'
 import { contracts } from '../rules.js'
 import { stock, requisition } from '../outpost.js'
@@ -39,6 +41,14 @@ export function services(model) {
           return card((i ? '后续 ' + i : '当前合约') + '　' + name, goal, money(reward), icon('card'))
         })
         .join('') +
+      title('撤离奖金', '与合约及货运叠加，每局只领最高一档') +
+      card('带出奖励', '搜不同的有货容器，按撤离时未放进安全箱的新物资估值计。' +
+        '自带物资不计价，地面掉落和战利品背包不计箱数。', '', icon('crate')) +
+      evacuation.steps.map(({ value, sites, award }, i) =>
+        card('第 ' + (i + 1) + ' 档', '搜索 ' + sites + ' 箱，随身新物资达到 ' + num(value), money(award)),
+      ).join('') +
+      card('击败奖励', '达到任一带出档位后，每名巡逻员 +' + num(evacuation.guard) +
+        '，每名敌方干员 +' + num(evacuation.player) + '。', '上限　' + money(evacuation.bountyCap)) +
       title('物资回收', '仅收未绑定物资　·　每两局更新') +
       card(
         r.name + '　' + money(r.amount),

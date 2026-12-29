@@ -1,4 +1,5 @@
-import { personal, container, arrange, items, remove, storeLoot, transfer } from '../cargo.js'
+import { searchRules } from '../content/raidBalance.js'
+import { personal, container, arrange, items, remove, storeLoot, transfer, worth } from '../cargo.js'
 
 // Only an owner of the simulation may mutate the actual grid. The caller
 // handles distance and access. A revision identifies the original slot order.
@@ -32,6 +33,7 @@ export function openContainer(box) {
   box.layout.contents = order.map((i) => pos[i])
   box.opened = true
   box.revealed = 0
+  box.scanned = 0
   box.scan = 0
   box.revision = 0
   return true
@@ -39,10 +41,14 @@ export function openContainer(box) {
 export function advanceSearch(box, dt) {
   if (!box.opened || box.revealed >= box.contents.length) return null
   const id = box.contents[box.revealed]
-  const duration = 0.38 + 0.09 * items[id][2] + 0.045 * items[id][3]
+  // The reveal count can fall back to zero after a pickup. Only the first
+  // reveal in a container gets the fast opening beat.
+  const [base, area, rarity] = box.scanned ? searchRules.later : searchRules.first
+  const duration = base + area * Math.min(6, items[id][2]) + rarity * items[id][3]
   box.scan = (box.scan ?? 0) + dt
   if (box.scan < duration) return { progress: box.scan / duration }
   box.scan = 0
+  box.scanned = (box.scanned ?? 0) + 1
   box.revealed++
   return { progress: 1, id }
 }
@@ -60,5 +66,28 @@ export function takeLoot(p, box, i, revision, target) {
   }
   box.revealed--
   box.revision = (box.revision ?? 0) + 1
+  return 'ok'
+}
+
+// One acknowledged revision covers exactly the visible prefix the player
+// selected. Newly revealed slots, safe storage and locked copies are untouched.
+// Keep high-value loot per slot first when space is tight, without moving
+// inventory already packed by the player.
+export function gatherLoot(p, box, count, revision) {
+  if (box.revision !== revision) return 'stale'
+  if (!box.opened || !Number.isSafeInteger(count) || count < 1 || count > box.revealed || count > box.contents.length)
+    return 'hidden'
+  const positions = box.layout.contents
+  const order = box.contents.slice(0, count).map((id, i) => ({
+    i, id, density: worth([id], [positions[i]]) / items[id][2],
+  })).sort((a,b) => b.density - a.density || a.i - b.i)
+  const taken = []
+  for (const { id, i } of order)
+    if (!positions[i].locked && storeLoot(p, id, positions[i])) taken.push(i)
+  if (!taken.length) return 'full'
+  const grid = container(box)
+  for (const i of taken.sort((a,b) => b-a)) remove(grid, i)
+  box.revealed -= taken.length
+  box.revision++
   return 'ok'
 }

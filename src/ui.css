@@ -1627,3 +1627,44 @@ input {
   color: var(--ui-funds);
   white-space: nowrap;
 }
+
+#haul {
+  display: inline-block;
+  margin-top: .55em;
+  padding: .38em .72em .4em 1.5em;
+  border-right: 2px solid var(--mint);
+  background: linear-gradient(90deg, transparent, #061924c9 19%, #061924de);
+  color: #f1fbff;
+  font-weight: 600;
+  font-size: .88em;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  line-height: 1.42;
+}
+#haul b { color: #76f5cd; }
+#haul span { display: block; font-size: .92em; color: #ccdce8; }
+#hint.departing {
+  min-width: min(20em, 48vw);
+  background: linear-gradient(90deg, #092427bb, #062b32ec);
+  color: #b6ffeb;
+  font-variant-numeric: tabular-nums;
+}
+#hint.departing::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  width: var(--evac);
+  background: #5fffc2;
+  box-shadow: 0 0 8px #57ffd497;
+  transition: width 65ms linear;
+}
+#panel .atlasTop .quick-exit {
+  min-height: 1.9em;
+  padding: .06em .65em;
+  color: var(--mint);
+  border: 1px solid #8ceacc60;
+  background: #12413866;
+  font-size: .92em;
+}
