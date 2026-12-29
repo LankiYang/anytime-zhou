@@ -1,3 +1,5 @@
+import { actorFields as fields, compactDelta } from './compact.js'
+
 // The baseline is exactly one peer.read() snapshot, never a room or actor.
 // Deltas replace named fields. Entity lists use per-ID edits, including
 // teammates who have moved outside the local visibility radius.
@@ -16,29 +18,6 @@ function same(a, b) {
 // Negotiated on join. Bit positions are part of actorMask v1. Use the
 // named patch for new fields until both sides support another version.
 export const ACTOR_MASK = 1
-const fields = [
-  'x',
-  'y',
-  'z',
-  'yaw',
-  'pitch',
-  'moving',
-  'sprint',
-  'crouch',
-  'ground',
-  'action',
-  'actionTick',
-  'slot',
-  'attentive',
-  'slide',
-  'hurtTick',
-  'climbPhase',
-  'grip',
-  'audible',
-  'moduleOn',
-  'moduleTone',
-  'appearance',
-]
 const bits = new Map(fields.map((key, i) => [key, 1 << i]))
 
 // An optional removal mask follows the changed-field mask only when
@@ -191,6 +170,13 @@ function frame(previous, current, edits, compact) {
   for (const key of Object.keys(current.self)) {
     if (!same(previous.self[key], current.self[key])) (packet.self ??= {})[key] = current.self[key]
   }
+  // Optional values such as an audible shot may disappear. A merge alone
+  // would leave a stale marker in the client's private baseline forever.
+  for (const section of current.arena ? ['self', 'arena'] : ['self']) {
+    for (const key of Object.keys(previous[section])) {
+      if (!Object.hasOwn(current[section], key)) ((packet.unset ??= {})[section] ??= []).push(key)
+    }
+  }
   // Receipts form a bounded, append-only queue. Retain the shared prefix of
   // the current queue even when the oldest acknowledgments have expired.
   const old = previous.receipts,
@@ -207,9 +193,13 @@ function frame(previous, current, edits, compact) {
 
 // Wire boundaries own the parsed JSON and serialize synchronously. The
 // object API below still returns detached copies for arbitrary callers.
-export function serializeFrame(previous, current, edits, compact = false) {
+export function serializeFrame(previous, current, edits, compact = false, channel = 0) {
   const packet = frame(previous, current, edits, compact)
-  return { full: packet.type === 'full', data: JSON.stringify(packet) }
+  if (packet.type === 'full') return { full: true, data: JSON.stringify(packet) }
+  if (channel) return { full: false, data: compactDelta(previous, packet, channel) }
+  // Pre-negotiation clients cannot remove individual transient self fields.
+  if (packet.unset) return { full: true, data: JSON.stringify({ type: 'full', tick: current.tick, state: current }) }
+  return { full: false, data: JSON.stringify(packet) }
 }
 
 export function encodeFrame(previous, current) {
@@ -238,7 +228,10 @@ export function applyWireFrame(previous, packet) {
   )
     throw new Error('Frame baseline mismatch or out-of-order tick')
   const state = { ...previous, tick: packet.tick, self: { ...previous.self, ...packet.self } }
-  if (packet.arena) state.arena = { ...previous.arena, ...packet.arena }
+  if (packet.arena || packet.unset?.arena) state.arena = { ...previous.arena, ...packet.arena }
+  if (packet.unset) for (const section of ['self', 'arena']) {
+    for (const key of packet.unset[section] ?? []) delete state[section][key]
+  }
   for (const key of ['ack', 'received', 'search']) if (Object.hasOwn(packet, key)) state[key] = packet[key]
   for (const key of lists) if (packet[key]) state[key] = update(previous[key], packet[key])
   if (packet.receipts) {

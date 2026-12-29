@@ -7,9 +7,12 @@ import { spillwayWorld } from '../server/map.js'
 import { TICK_HZ } from '../src/simulation/timing.js'
 import { command } from '../src/simulation/protocol.js'
 import { PUBLICATION_TICKS, publicationBatch, publicationPhase } from '../server/view.js'
-import { serializeFrame } from '../src/simulation/replication.js'
+import { readDelta } from '../src/simulation/compact.js'
+import { applyWireFrame, serializeFrame } from '../src/simulation/replication.js'
 import { planSpawns } from '../server/placements.js'
 const world = spillwayWorld()
+const fast = !process.argv.includes('--legacy')
+const verify = process.argv.includes('--verify')
 const count = 48
 const frames = TICK_HZ * 10
 const warmup = TICK_HZ * 2
@@ -27,6 +30,8 @@ function run(clustered, patrols = false) {
     ),
     phase: publicationPhase(n, count),
     seq: 0,
+    channel: fast ? n + 1 : 0,
+    decoded: null,
     last: null,
   }))
   let deltaBytes = 0,
@@ -59,7 +64,7 @@ function run(clustered, patrols = false) {
       if (room.tick % PUBLICATION_TICKS !== a.phase) continue
       const snap = a.peer.read(batch)
       assert.ok(!snap.finished)
-      const { data } = serializeFrame(a.last, snap, batch.edits, true)
+      const { data } = serializeFrame(a.last, snap, batch.edits, true, a.channel)
       const size = Buffer.byteLength(data)
       if (i >= warmup) {
         samples++
@@ -67,6 +72,11 @@ function run(clustered, patrols = false) {
         maxDelta = Math.max(maxDelta, size)
         nearby += snap.players.length
         pairs.push(snap)
+      }
+      if (verify) {
+        const packet = typeof data === 'string' ? JSON.parse(data) : readDelta(a.decoded, data, a.channel)
+        a.decoded = applyWireFrame(a.decoded, packet)
+        assert.deepEqual(a.decoded, JSON.parse(JSON.stringify(snap)))
       }
       a.last = snap
     }
@@ -84,17 +94,23 @@ function run(clustered, patrols = false) {
   const percentile = (samples, p) => f(samples[Math.ceil(samples.length * p) - 1])
   return {
     distribution: id,
+    wire: fast ? 'compact' : 'actorMask',
+    ...(verify && { verified: true }),
     players: count,
     ticks: frames,
     hz: TICK_HZ,
     publishHz: TICK_HZ / PUBLICATION_TICKS,
     nearby: f(nearby / samples),
-    averageMs: f(measured / frames),
-    p95Ms: percentile(times, 0.95),
-    p99Ms: percentile(times, 0.99),
-    sendP95Ms: percentile(batches, 0.95),
-    maxMs: f(times.at(-1)),
-    overBudget: times.filter((t) => t > 1000 / TICK_HZ).length,
+    // Verification includes decoding and deep comparisons; its timings
+    // cannot be compared with the production-only benchmark.
+    ...(!verify && {
+      averageMs: f(measured / frames),
+      p95Ms: percentile(times, 0.95),
+      p99Ms: percentile(times, 0.99),
+      sendP95Ms: percentile(batches, 0.95),
+      maxMs: f(times.at(-1)),
+      overBudget: times.filter((t) => t > 1000 / TICK_HZ).length,
+    }),
     fullBytes: Math.round(fullBytes / samples),
     deltaBytes: Math.round(deltaBytes / samples),
     maxDelta,

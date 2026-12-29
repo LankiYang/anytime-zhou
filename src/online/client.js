@@ -1,4 +1,5 @@
-import { interruptLoot, watchGraphics } from './raidRecovery.js'
+import { framePacer } from '../framePacing.js'
+import { interruptLoot, watchGraphics, roomWatchdog } from './raidRecovery.js'
 import { graphicsRetry } from '../device.js'
 import { MINIMAL_QUALITY, recoveryQuality } from '../graphics.js'
 import { record, observeMatch } from './behavior.js'
@@ -60,6 +61,8 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
   ])
   await new Promise((resolve) => setTimeout(resolve, 20))
   const render = engine(canvas, graphicsRetry ? recoveryQuality(profile.settings.quality) : profile.settings.quality)
+  const pacer = framePacer(render.renderer.getContext(), canvas)
+  const roomStatus = roomWatchdog()
   async function step(label) {
     if (!mobile()) return
     loading.querySelector('small').textContent = label
@@ -183,7 +186,7 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
         drawMenu(state)
       } else hud.paint()
     } else panels.show(page, snapshot, { ...context, message })
-    redraw = true
+    if (previous !== page) redraw = true
   }
   function play() {
     if (!snapshot?.tick || snapshot.finished || !client || graphicsLost()) return
@@ -390,6 +393,7 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
       const next = guest
         ? connectGuest(guest, seat, world.solids, onState)
         : await connectRoom(currentUrl, currentTicket, {
+            fast: true,
             protocols: currentToken ? ['spillway', 'seat.' + currentToken] : toyProtocols(),
             onState,
             onVotes: ({ ready, count }) => {
@@ -461,8 +465,12 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
     },
   })
   function frame(now) {
-    if (!guest && ready && client && !snapshot.finished && now - latest > 4800) {
-      join(true)
+    if (!guest && ready && client && !snapshot.finished) {
+      const status = roomStatus(performance.now(), latest)
+      // Let pending WebSocket events run before queuing another expensive
+      // draw after a tab resume, shader compilation or context restoration.
+      if (status === 'wait') return requestAnimationFrame(frame)
+      if (status === 'retry') join(true)
     }
     const live = ready && snapshot && !snapshot.finished
     const interactive = state.page === 'play'
@@ -475,32 +483,35 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
     if (!graphicsLost() && !document.hidden && (redraw || (live && (interactive || now - lastDraw > (inspecting ? 30 : 83))))) {
       const dt = Math.max(0.00001, Math.min(0.12, (now - stamp) * 0.001))
       stamp = now
-      if (live && interactive) render.trackFrame((now - lastDraw) / 1000)
-      const peers = field.frame(dt, now, live)
-      arenaVisuals.update(raid.arena, raid.p, raid.time)
+      const draw = pacer.available()
+      const present = draw && !inspecting
+      if (draw && live && interactive) render.trackFrame((now - lastDraw) / 1000)
+      const peers = field.frame(dt, now, live, present)
+      if (present) arenaVisuals.update(raid.arena, raid.p, raid.time)
       if (interactive) {
         hud.paint()
         input.frame()
-        squad.frame(now, peers, client)
+        if (present) squad.frame(now, peers, client)
       }
       if (state.page === 'map' && now - lastMap > 130) {
         hud.drawMap(true)
         el('mapClock').textContent = clock(Math.ceil(raid.p.clock))
         lastMap = now
       }
-      // Continue to process the live room, but only render one scene per frame.
-      if (inspecting) inventoryStage.draw(dt)
-      else render.draw()
-      lastDraw = now
-      redraw = false
+      if (draw) {
+        if (inspecting) inventoryStage.draw(Math.max(dt, Math.min(0.12, (now - lastDraw) / 1000)))
+        else render.draw()
+        pacer.submitted()
+        lastDraw = now
+        redraw = false
+      }
     }
     requestAnimationFrame(frame)
   }
   loading.querySelector('small').textContent = seat.arena ? '正在准备竞技场' : '正在准备行动场景'
   await render.warmLandscape()
-  await step('正在绘制战场')
-  raid.camera(0.05)
-  render.draw()
+  // The first snapshot supplies the actual spawn and loadout. Rendering a
+  // placeholder here would delay the handshake behind a frame no one sees.
   await step('正在进入行动')
   record('loaded')
   await join(false)

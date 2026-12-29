@@ -2,6 +2,7 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { once } from 'node:events'
 import { PUBLICATION_TICKS, publicationBatch, publicationPhase } from './view.js'
 import { ACTOR_MASK, serializeFrame } from '../src/simulation/replication.js'
+import { COMPACT_WIRE, expandInput } from '../src/simulation/compact.js'
 import { TICK_HZ } from '../src/simulation/timing.js'
 
 const options = { maxPayload: 2048, perMessageDeflate: false, closeTimeout: 2000 }
@@ -78,6 +79,7 @@ function bindRoom(
   { actors = new Set(tickets.values()), auto, nextRoom, persistent, onStarted, onComplete, onConnected, onDisconnected },
 ) {
   const clients = new Map()
+  let nextChannel = 0
   // Stable seat assignment, including reconnects, keeps the per-client
   // cadence at 15 Hz without queuing an entire large room on the same tick.
   const phases = new Map([...tickets.values()].map((actor, i) => [actor, publicationPhase(i, tickets.size)]))
@@ -112,8 +114,17 @@ function bindRoom(
     if (!reset && client.previous?.finished) return
     // Avoid even building an unsendable view. A terminal receipt cannot
     // wait for a later tick and must bypass this backpressure check.
-    if (socket.bufferedAmount > 256 * 1024 && !room.settled(client.actor)) {
-      client.previous = null
+    // TCP is ordered. If this socket is congested, coalesce ticks against
+    // its last queued snapshot, not against an unsent one. Sending another
+    // large full frame into a slow link would further delay fresh positions.
+    reset ||= client.repair
+    if (socket.bufferedAmount > client.watermark && !room.settled(client.actor)) {
+      client.repair = reset
+      // A waiting room has no ticks to retry an introduction or resync.
+      if (reset && !client.resync) {
+        client.nextFull = performance.now() + 250
+        resync(client)
+      }
       return
     }
     const current = peer.read(batch)
@@ -127,9 +138,11 @@ function bindRoom(
         current.arena.point.active !== prior?.point.active ||
         Math.floor(current.arena.point.progress * 20) !== Math.floor(prior?.point.progress * 20)
     }
-    const packet = serializeFrame(reset ? null : client.previous, current, batch?.edits, client.compact)
+    const packet = serializeFrame(reset ? null : client.previous, current, batch?.edits, client.compact, client.channel)
     socket.send(packet.data)
     client.previous = current
+    client.repair = false
+    if (!packet.full) client.watermark = Math.max(2048, Math.min(16384, packet.data.length * 4))
     if (packet.full) {
       clearTimeout(client.resync)
       client.resync = null
@@ -185,6 +198,10 @@ function bindRoom(
   }
   function introduce(client) {
     const packet = { type: 'hello', ...client.peer.hello, count: tickets.size, persistent, again: !!nextRoom }
+    if (client.fast) {
+      packet.wire = COMPACT_WIRE
+      packet.channel = client.channel = ++nextChannel
+    }
     client.socket.send(JSON.stringify(packet))
     publish(client, true)
   }
@@ -263,6 +280,10 @@ function bindRoom(
           phase: phases.get(actor),
           arenaDelta: msg.arenaDelta === 1,
           compact: msg.actorMask === ACTOR_MASK,
+          fast: msg.wire === COMPACT_WIRE && msg.actorMask === ACTOR_MASK,
+          channel: 0,
+          watermark: 4096,
+          repair: false,
           previous: null,
           alive: true,
           nextFull: 0,
@@ -298,6 +319,7 @@ function bindRoom(
         return
       }
       if (msg?.type === 'resync') return resync(client)
+      if (Array.isArray(msg)) msg = expandInput(msg, client.channel, client.peer.hello)
       const code = client.peer.send(msg)
       if (code !== 'queued' && socket.bufferedAmount <= 256 * 1024) {
         const seq = Number.isSafeInteger(msg?.seq) ? msg.seq : undefined

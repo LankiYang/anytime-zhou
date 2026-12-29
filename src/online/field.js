@@ -1,3 +1,4 @@
+import { moveSender } from './moveSender.js'
 import { rucksack, textiles } from '../wardrobe.js'
 import { Group, MeshBasicMaterial } from 'three'
 import { batch, box, damp } from '../render.js'
@@ -113,8 +114,6 @@ export function createField(raid, send, info) {
   const prediction = createPrediction(p, world.solids, raid.slideDir)
   const publishCrates = publicCrates(raid)
   let last,
-    lastInput = '',
-    nextMove = 0,
     pendingAction = 0,
     lastEscape = 0,
     lastArenaRound = 0,
@@ -161,8 +160,8 @@ export function createField(raid, send, info) {
         raid.queued = false
       }
       sounds.clear()
-      pendingAction = lastEscape = nextMove = 0
-      lastInput = ''
+      pendingAction = lastEscape = 0
+      movement.reset()
       last = null
       raid.release()
       raid.simClock.reset()
@@ -232,27 +231,8 @@ export function createField(raid, send, info) {
     raid.updateNearby(true)
     raid.panel = !raid.arena && nearbyRelay(p, relays)
   }
-  function transmit(input, force = false) {
-    const fields = {
-      dx: input.dx,
-      dz: input.dz,
-      crouch: !!input.crouch,
-      run: !!input.run,
-      yaw: p.yaw,
-      pitch: p.pitch,
-      aim: !!input.canAim,
-      hold: !!input.hold,
-      lean: input.lean || 0,
-    }
-    // Analogue stick motion changes every display frame. Send direction
-    // samples at the usual 20 Hz, still flushing starts, stops and actions.
-    const key = [Math.sign(fields.dx), Math.sign(fields.dz), fields.crouch, fields.run, fields.aim, fields.hold, fields.lean].join('|')
-    if (!force && lastInput === key && raid.time < nextMove) return
-    if (send('move', fields)) {
-      lastInput = key
-      nextMove = raid.time + 0.05
-    }
-  }
+  const movement = moveSender(send)
+  const transmit = (input, force = false) => movement.transmit(input, p, raid.time, force)
   let crouchedAtOpen = false
   function stop(looting = false) {
     crouchedAtOpen = looting && !p.slide && (p.crouch > 0.5 || !!raid.movementIntent().crouch)
@@ -373,7 +353,7 @@ export function createField(raid, send, info) {
     sample(p, raid.time)
     raid.animateSparks(dt)
   }
-  function frame(dt, now, live) {
+  function frame(dt, now, live, present = true) {
     if (live) {
       raid.simClock.advance(dt, step)
       raid.updateStops()
@@ -381,6 +361,9 @@ export function createField(raid, send, info) {
       raid.panel = !raid.arena && nearbyRelay(p, relays)
       sound.location(p, raid.cover)
     }
+    // Keep input, prediction, interaction and sound live while the inventory
+    // stage covers the world or the GPU still has two frames in flight.
+    if (!present) return
     raid.camera(dt, prediction.camera(dt))
     const rows = peers.frame(now)
     // Raid.running stays false so this only animates scenery and containers.

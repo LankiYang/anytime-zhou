@@ -1,3 +1,4 @@
+import { COMPACT_WIRE, compactInput, readDelta } from '../simulation/compact.js'
 import { contentVersion } from '../content/manifest.js'
 import { PROTOCOL_VERSION, command, isCommand, MAX_QUEUE } from '../simulation/protocol.js'
 import { ACTOR_MASK, applyWireFrame } from '../simulation/replication.js'
@@ -8,7 +9,8 @@ export function connectRoom(
   url,
   ticket,
   {
-    onState = () => {},
+    onState,
+    fast = false,
     onClose = () => {},
     onReject = () => {},
     onVotes = () => {},
@@ -19,6 +21,7 @@ export function connectRoom(
 ) {
   return new Promise((resolve, reject) => {
     const socket = protocols ? new Socket(url, protocols) : new Socket(url)
+    if (fast) socket.binaryType = 'arraybuffer'
     // An open TCP connection is not a usable seat until the first full frame.
     let timedOut = false
     const deadline = setTimeout(() => {
@@ -29,7 +32,8 @@ export function connectRoom(
     let hello = null,
       current = null,
       seq = 0,
-      resync = false
+      resync = false,
+      channel = 0
     const send = (obj) => socket.send(JSON.stringify(obj))
     let probe = 0,
       sentAt = -Infinity,
@@ -59,7 +63,7 @@ export function connectRoom(
           return false
         const msg = command(hello.room, seq + 1, type, fields)
         if (!isCommand(msg)) return false
-        send(msg)
+        send(channel ? compactInput(msg, channel) : msg)
         return ++seq
       },
       close() {
@@ -67,7 +71,7 @@ export function connectRoom(
       },
     }
     socket.onopen = () =>
-      send({ type: 'join', version: PROTOCOL_VERSION, contentVersion, ticket, actorMask: ACTOR_MASK, arenaDelta: 1 })
+      send({ type: 'join', version: PROTOCOL_VERSION, contentVersion, ticket, actorMask: ACTOR_MASK, arenaDelta: 1, ...(fast && { wire: COMPACT_WIRE }) })
     socket.onclose = (event) => {
       clearTimeout(deadline)
       if (!current) reject(Error('room handshake failed ' + event.code))
@@ -80,13 +84,25 @@ export function connectRoom(
     socket.onmessage = (event) => {
       if (timedOut) return
       let packet
-      try {
-        packet = JSON.parse(event.data)
-      } catch {
-        socket.close(4002)
-        return
+      if (event.data instanceof ArrayBuffer || event.data instanceof Uint8Array) {
+        if (!channel || !current) return socket.close(4002)
+        if (resync) return
+        try {
+          packet = readDelta(current, event.data, channel)
+        } catch {
+          resync = true
+          send({ type: 'resync' })
+          return
+        }
+      } else {
+        try {
+          packet = JSON.parse(event.data)
+        } catch {
+          socket.close(4002)
+          return
+        }
       }
-      if (packet.type === 'hello') {
+      if (packet?.type === 'hello') {
         if (packet.version !== PROTOCOL_VERSION || packet.contentVersion !== contentVersion) {
           socket.close(4002)
           return
@@ -97,10 +113,12 @@ export function connectRoom(
           current = null
           resync = false
         }
+        channel = fast && packet.wire === COMPACT_WIRE && Number.isSafeInteger(packet.channel) &&
+          packet.channel > 0 ? packet.channel : 0
         hello = Object.freeze(packet)
         return
       }
-      if (!hello) {
+      if (!hello || !packet) {
         socket.close(4002)
         return
       }
@@ -150,7 +168,7 @@ export function connectRoom(
         send({ type: 'probe', id: ++probe })
       }
       clearTimeout(deadline)
-      onState(api.read(), packet.type)
+      onState?.(api.read(), packet.type)
       resolve(api)
     }
   })
