@@ -2,6 +2,52 @@
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 
+// Use only events that were already present. An elapsed clock belongs to a
+// single page. A reconnect can contribute an action but cannot reset the
+// time to first search or manufacture a second game.
+function distribution(values) {
+  values.sort((a, b) => a - b)
+  const percentile = p => values[Math.ceil(p * values.length) - 1] ?? null
+  return { samples: values.length, p50: percentile(.5), p90: percentile(.9) }
+}
+
+function raidLoop(rounds) {
+  const searches = [], shots = [], first = new Map()
+  const report = { entries: 0, searched: 0, fired: 0, both: 0, finished: 0, extracted: 0, bothAndExtracted: 0,
+    abandoned: 0, firstResults: { extracted: { players: 0, returned: 0 }, unsuccessful: { players: 0, returned: 0 } } }
+  for (const r of rounds) {
+    if (!r.entry) continue
+    report.entries++
+    if (r.searched) report.searched++
+    if (r.fired) report.fired++
+    if (r.searched && r.fired) report.both++
+    if (r.finish) report.finished++
+    if (r.finish?.reason === 'extracted') {
+      report.extracted++
+      if (r.searched && r.fired) report.bothAndExtracted++
+    }
+    if (r.finish?.reason === 'abandoned') report.abandoned++
+    for (const [step, times] of [[r.searched, searches], [r.fired, shots]]) {
+      if (step?.page === r.entry.page && step.seq > r.entry.seq && step.elapsed >= r.entry.elapsed)
+        times.push(step.elapsed - r.entry.elapsed)
+    }
+    const player = first.get(r.entry.player)
+    if (!player) first.set(r.entry.player, { earliest: r, latest: r })
+    else {
+      if (r.entry.at < player.earliest.entry.at) player.earliest = r
+      if (r.entry.at > player.latest.entry.at) player.latest = r
+    }
+  }
+  for (const { earliest, latest } of first.values()) {
+    const reason = earliest.finish?.reason
+    if (!['extracted', 'abandoned', 'eliminated', 'disconnected', 'timeout', 'loss'].includes(reason)) continue
+    const group = reason === 'extracted' ? report.firstResults.extracted : report.firstResults.unsuccessful
+    group.players++
+    if (earliest !== latest && latest.entry.at > earliest.finish.at) group.returned++
+  }
+  return { ...report, firstSearchMs: distribution(searches), firstFireMs: distribution(shots) }
+}
+
 export function summarize(db, date, device='all') {
   const start = Date.parse(date+'T00:00:00+08:00')
   if (!Number.isFinite(start) || new Date(start+28800000).toISOString().slice(0,10)!==date ||
@@ -10,6 +56,7 @@ export function summarize(db, date, device='all') {
     ORDER BY at,page,seq`).iterate(start,start+86400000,device,device)
   const pages = new Map(), users = new Map(), failures = {}, stages = {}
   const modes = {raid:new Map(),duel:new Map()}
+  const raids = new Map()
   for (const e of rows) {
     if (!pages.has(e.page)) pages.set(e.page,new Set())
     pages.get(e.page).add(e.stage)
@@ -27,6 +74,12 @@ export function summarize(db, date, device='all') {
     const games=modes[e.mode], key=e.player+':'+e.game
     if (!games.has(key)) games.set(key,new Set())
     games.get(key).add(e.stage)
+    if (e.mode === 'raid' && ['entered','searched','fired','finished'].includes(e.stage)) {
+      if (!raids.has(key)) raids.set(key,{})
+      const raid = raids.get(key)
+      const step = e.stage === 'entered' ? 'entry' : e.stage === 'finished' ? 'finish' : e.stage
+      raid[step] ??= e
+    }
   }
   const opens=[...pages.values()].filter(s=>s.has('open'))
   const count=(...steps)=>opens.filter(s=>steps.every(k=>s.has(k))).length
@@ -55,6 +108,10 @@ export function summarize(db, date, device='all') {
   }
   return {date,device,opens:opens.length,loginPages:count('login'),lobbyPages:count('login','lobby'),
     uniquePlayersByStage:stages,newProfileStages,failedAttempts:failures,modes:modesReport,
+    raidLoop: {
+      all: raidLoop(raids.values()),
+      newProfiles: raidLoop([...raids.values()].filter(r => users.get(r.entry?.player)?.has('newProfile'))),
+    },
     newProfilesWithSecondMatch:newcomers.filter(([id])=>rounds.get(id)>=2).length,
     secondMatchPlayers:[...rounds.values()].filter(n=>n>=2).length}
 }

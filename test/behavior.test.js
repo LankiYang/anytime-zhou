@@ -124,3 +124,50 @@ test('统计数据库无法创建时游戏服务仍可加载',async t=>{
     assert.equal((await fetch(web.origin+'/health')).status,200)
   } finally {await web.close()}
 })
+
+test('撤离局首搜只计同一页面的时间，跨页续局与竞技场均不增加再开一局人数', t => {
+  const path = join(temp(t), 'raids.sqlite')
+  let now = Date.parse('2026-12-29T02:00:00Z')
+  const db = openBehavior(path, () => now)
+  const first = randomUUID(), second = randomUUID(), third = randomUUID()
+  function send(id, game, steps, mode = 'raid') {
+    now += 1000
+    const events = steps.map(([stage, elapsed, reason = ''], i) => ({
+      stage, seq: i + 1, game, mode, elapsed, reason,
+    }))
+    const batch = { events, page: randomUUID(), device: 'mobile' }
+    db.record(batch, { ...user, id })
+    db.record(batch, { ...user, id })
+  }
+  send('a', first, [['newProfile', 0], ['entered', 12000], ['searched', 17600], ['fired', 40300]])
+  send('a', first, [['entered', 400], ['searched', 400], ['fired', 450], ['finished', 7400, 'extracted']])
+  send('a', second, [['entered', 6200], ['searched', 15500]])
+  send('b', first, [['entered', 10500], ['finished', 31000, 'eliminated']])
+  send('b', third, [['entered', 800], ['fired', 4500]], 'duel')
+  send('c', third, [['entered', 5000]])
+  send('c', third, [['entered', 10400], ['searched', 10400], ['finished', 20500, 'abandoned']])
+  send('c', second, [['entered', 7000]])
+  send('d', first, [['searched', 3600], ['finished', 22000, 'extracted']])
+  db.close()
+  const read = new DatabaseSync(path, { readOnly: true })
+  t.after(() => read.close())
+  const { all, newProfiles } = summarize(read, '2026-12-29').raidLoop
+  assert.equal(all.entries, 5)
+  assert.equal(all.searched, 3)
+  assert.equal(all.fired, 1)
+  assert.equal(all.both, 1)
+  assert.equal(all.finished, 3)
+  assert.equal(all.extracted, 1)
+  assert.equal(all.bothAndExtracted, 1)
+  assert.equal(all.abandoned, 1)
+  assert.deepEqual(all.firstSearchMs, { samples: 2, p50: 5600, p90: 9300 })
+  assert.deepEqual(all.firstFireMs, { samples: 1, p50: 28300, p90: 28300 })
+  assert.deepEqual(all.firstResults, {
+    extracted: { players: 1, returned: 1 }, unsuccessful: { players: 2, returned: 1 },
+  })
+  assert.equal(newProfiles.entries, 2)
+  assert.equal(newProfiles.firstResults.unsuccessful.players, 0)
+  const none = summarize(read, '2026-12-29', 'desktop').raidLoop.all
+  assert.equal(none.entries, 0)
+  assert.deepEqual(none.firstSearchMs, { samples: 0, p50: null, p90: null })
+})
