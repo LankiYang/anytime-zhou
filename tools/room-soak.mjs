@@ -10,11 +10,13 @@ import { createRoom } from '../server/room.js'
 import { spillwayWorld } from '../server/map.js'
 import { connectRoom } from '../src/adapters/roomClient.js'
 import { loadProfile } from '../src/application/profile.js'
+import { COMPACT_WIRE } from '../src/simulation/compact.js'
 import { TICK_HZ } from '../src/simulation/timing.js'
 
 // Exercise the unmodified client decoder over ordered WebSockets. Delay both
 // directions independently, while preserving TCP order even for bunched sends.
 const delayTest = process.argv.includes('--jitter')
+const fast = !process.argv.includes('--legacy')
 class DelayedSocket {
   constructor(url) {
     this.socket = new WebSocket(url)
@@ -37,6 +39,7 @@ class DelayedSocket {
     }
     if (channel.jobs.length === 1) flush()
   }
+  set binaryType(type) { this.socket.binaryType = type }
   get readyState() {
     return this.socket.readyState
   }
@@ -73,6 +76,7 @@ try {
   await Promise.all(
     seats.map(async (s) => {
       s.client = await connectRoom(host.url, s.ticket, {
+        fast,
         Socket: delayTest ? DelayedSocket : WebSocket,
         onState(state, kind) {
           s[kind]++
@@ -80,6 +84,7 @@ try {
         },
         onReject: (e) => errors.push(e.code),
       })
+      assert.equal(s.client.hello.wire, fast ? COMPACT_WIRE : undefined)
     }),
   )
   const start = performance.now()
@@ -114,6 +119,7 @@ try {
   console.log(
     JSON.stringify({
       clients: count,
+      wire: fast ? 'compact' : 'actorMask',
       simulatedOneWayDelayMs: delayTest ? [40, 100] : [0, 0],
       elapsedMs,
       ticks: room.tick,

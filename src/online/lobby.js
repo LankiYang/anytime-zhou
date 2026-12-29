@@ -1081,25 +1081,35 @@ export async function startLobby({ canvas, info, sound, initial }) {
     let catalog
     const draw = (dt) => {
       if (range.active()) return range.draw(dt)
-      stage.paintOverlays?.()
-      // Both screens cover the full canvas. Keep the rig loaded for instant return.
-      if (model.view === 'base' || model.view === 'market') return
+      // stage.draw already paints the skin previews. The catalogue has
+      // a different renderer, and still needs to paint the overlays.
+      if (display.gallery) stage.paintOverlays?.()
       if (display.gallery) {
         catalog ??= createGallery(render, display)
         catalog.draw(dt)
       } else stage.draw(dt)
     }
     const pacer = framePacer(render.renderer.getContext(), canvas)
-    draw(0.016)
-    pacer.submitted()
+    // Both pages fully cover the 3D surface. Keep the rig ready without
+    // enqueuing GPU fences for frames that will not be drawn.
+    const covered = () => !range.active() && (model.view === 'base' || model.view === 'market')
+    if (!covered()) {
+      draw(0.016)
+      pacer.submitted()
+    }
     statusLine.remove()
     let last = performance.now()
     function frame(now) {
       if (redirect) return
-      if (!document.hidden && (range.active() || now - last >= 1000 / (render.lowQuality ? 24 : 40)) && pacer.available()) {
-        draw(Math.min(0.1, (now - last) / 1000))
-        pacer.submitted()
-        last = now
+      if (!document.hidden && (range.active() || now - last >= 1000 / (render.lowQuality ? 24 : 40))) {
+        if (covered()) {
+          stage.paintOverlays?.()
+          last = now
+        } else if (pacer.available()) {
+          draw(Math.min(0.1, (now - last) / 1000))
+          pacer.submitted()
+          last = now
+        }
       }
       requestAnimationFrame(frame)
     }
