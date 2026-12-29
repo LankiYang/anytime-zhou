@@ -44,7 +44,8 @@ function opening(entry) {
     assert.deepEqual(frame.receipts.at(-1), { seq, code: 'ok' }, spawn.name + ' ' + type)
   }
   function walk(to) {
-    const path = nav.route(raid.p, { ...to, y: to.y ?? to.base ?? 0 })
+    const goal = { ...to, y: to.y ?? to.base ?? 0 }
+    const path = to === raid.selectedExit ? nav.routeToExit(raid.p, goal) : nav.route(raid.p, goal)
     assert.ok(path.length || distance(raid.p, to) < 2, spawn.name + ' cannot reach ' + to.name)
     for (const node of path) {
       let attempts = 0

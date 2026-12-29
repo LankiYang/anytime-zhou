@@ -571,6 +571,33 @@ test('The stepped west gate spans the canal without touching water or cutting th
   }
 })
 
+test('偏离撤离路线时复用已探索的格点，楼梯可逆，切换目标和其他寻路后不串线', () => {
+  function length(start, path) {
+    let meters = 0, prev = nav.coords(nav.nearest(start))
+    for (const q of path) {
+      meters += Math.hypot(q.x - prev.x, q.z - prev.z, q.y - prev.y)
+      prev = q
+    }
+    return meters
+  }
+  const surface = { x: -164, z: -89, y: 0 }
+  const lower = { x: 0, z: 76, y: -6 }
+  const origins = [{ x: -167, z: -41, y: 0 }, { x: -171, z: -36, y: 0 },
+    { x: -167, z: -63, y: 4.2 }, ...entries.slice(0, 3), lower]
+  for (const end of [surface, lower, entries[0]]) {
+    const expected = origins.map(p => length(p, nav.route(p, end)))
+    for (const [i, p] of origins.entries()) {
+      const path = nav.routeToExit(p, end)
+      const actual = follow(p, end, path)
+      assert.ok(distance(actual, end) < 1.5)
+      assert.ok(Math.abs(length(p, path) - expected[i]) < 0.05, JSON.stringify({ p, end, expected: expected[i], actual: length(p, path) }))
+      if (i === 0 && end === surface) assert.ok(path.some(point => point.stair))
+      assert.deepEqual(nav.routeToExit(p, end), path)
+      if (i === 3) nav.route(entries[6], entries[7], undefined, 120)
+    }
+  }
+})
+
 test('绕行和直达均沿实际可走路径到达，地下撤离先经过供电柜', () => {
   let saved = 0
   for (const [entry, id] of [

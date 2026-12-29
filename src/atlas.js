@@ -469,7 +469,9 @@ function route(raid, to, quiet, key) {
     if (index < 0 && (distance(p, plan) > 1.86 || Math.abs(plan.y - p.y) > 2.32)) plan = null
   }
   if (!plan || plan.to !== to || plan.quiet !== quiet) {
-    const path = trace(raid, p, to, quiet)
+    const path = !quiet && to === raid.selectedExit && raid.nav.routeToExit
+      ? raid.nav.routeToExit(p, { ...to, y: to.y ?? to.base ?? 0 })
+      : trace(raid, p, to, quiet)
     plan = raid[key] = { to, quiet, x: p.x, y: p.y, z: p.z, path }
   }
   return plan.path

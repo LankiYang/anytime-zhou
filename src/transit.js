@@ -220,17 +220,42 @@ export function transit(boxes) {
   }
   // Real-time agents can trade a slightly longer path for a fixed search
   // budget. The atlas and patrols keep the original unbounded A* search.
-  function route(start, goal, pressure, budget = Infinity) {
+  let savedExit
+  function route(start, goal, pressure, budget = Infinity, reverse = false) {
     const weight = budget < Infinity ? 1.8 : 1
     const from = nearest(start),
       to = nearest(goal)
     if (from < 0 || to < 0 || from === to) return []
     const tx = to % W,
       tz = Math.floor((to % N) / W)
-    size = 0
-    stamp[from] = ++pass
-    cost[from] = 0
-    push(from, 0)
+    function priority(j, g) {
+      const dx = Math.abs(tx - (j % W)),
+        dz = Math.abs(tz - Math.floor((j % N) / W))
+      // The octile lower bound remains valid across ramps and slopes.
+      // On ties prefer the cell nearer the destination.
+      const h = Math.max(dx, dz) + (Math.SQRT2 - 1) * Math.min(dx, dz)
+      return g + weight * h + 0.000001 * h
+    }
+    // A moving player has one stationary destination. Search outward from
+    // that exit, keeping finalized costs and parent links across reroutes.
+    // A different query owns the scratch space as soon as it increments pass.
+    const reuse = reverse && savedExit?.from === from && savedExit.pass === pass
+    if (!reuse) {
+      size = 0
+      stamp[from] = ++pass
+      cost[from] = 0
+      push(from, 0)
+      if (reverse) savedExit = { from, pass }
+    } else if (stamp[to] !== -pass) {
+      // Re-prioritize the remaining frontier for the new player position.
+      // During the in-place rebuild push writes only to indices <= i.
+      const length = size
+      size = 0
+      for (let i = 0; i < length; i++) {
+        const j = heap[i]
+        if (stamp[j] === pass) push(j, priority(j, cost[j]))
+      }
+    }
     function offer(n, j, delta) {
       if (!walk[j] || stamp[j] === -pass) return
       if (j < N && n < N) {
@@ -246,19 +271,16 @@ export function transit(boxes) {
       parent[j] = n
       cost[j] = g
       stamp[j] = pass
-      const dx = Math.abs(tx - (j % W)),
-        dz = Math.abs(tz - Math.floor((j % N) / W))
-      // The octile lower bound remains valid across ramps and slopes.
-      // On ties prefer the cell nearer the destination.
-      const h = Math.max(dx, dz) + (Math.SQRT2 - 1) * Math.min(dx, dz)
-      push(j, g + weight * h + 0.000001 * h)
+      push(j, priority(j, g))
     }
     // The heap is preallocated. Only size tracks the remaining frontier.
-    while (size && budget-- > 0) {
+    while (size && budget-- > 0 && stamp[to] !== -pass) {
       const n = pop()
       if (stamp[n] === -pass) continue
       stamp[n] = -pass
-      if (n === to) break
+      // A reusable search must also expand the last node. It may be
+      // the only way to reach the adjacent tile on the next request.
+      if (n === to && !reverse) break
       offer(n, n - 1, 1)
       offer(n, n + 1, 1)
       offer(n, n - W, 1)
@@ -272,6 +294,15 @@ export function transit(boxes) {
     }
     if (stamp[to] !== -pass) return []
     const out = []
+    if (reverse) {
+      for (let i = to; i !== from; i = parent[i]) {
+        const next = parent[i]
+        const via = links.get(i)?.get(next)
+        if (via) for (const point of via) out.push(point)
+        out.push(coords(next))
+      }
+      return out
+    }
     for (let i = to; i !== from; i = parent[i]) {
       out.push(coords(i))
       const via = links.get(parent[i])?.get(i)
@@ -279,5 +310,10 @@ export function transit(boxes) {
     }
     return out.reverse()
   }
-  return { coords, nearest, route, walk, links }
+  // Plain travel is symmetric, including stairs with reversed samples.
+  // Exposure costs depend on the entered cell, so quiet routes stay forward.
+  function routeToExit(player, exit) {
+    return route(exit, player, undefined, Infinity, true)
+  }
+  return { coords, nearest, route, routeToExit, walk, links }
 }
