@@ -26,8 +26,8 @@ export function shortRaid({
     },
   }
   const room = createRoom({ id: 'loop', world, seed: 12, ...options })
-  const start = (actor = 'A', profile = loadProfile().profile) => {
-    const peer = room.admit(actor, profile, 0, spawn)
+  const start = (actor = 'A', profile = loadProfile().profile, place = spawn) => {
+    const peer = room.admit(actor, profile, 0, place)
     return {
       peer, profile, read: peer.read,
       send(type, fields = {}) {

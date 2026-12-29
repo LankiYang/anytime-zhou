@@ -24,7 +24,7 @@ import { rankOf } from '../content/rank.js'
 import { rankBadgeSvg } from './rankBadges.js'
 import { appearanceOf } from '../kit.js'
 import { carriedTotals } from '../packingRoom.js'
-import { collected } from '../rules.js'
+import { collected, contracts } from '../rules.js'
 import { size, worth } from '../cargo.js'
 import { bindRaidPacking, raidRegions } from './packing.js'
 import { lootCatalog } from '../content/loot.js'
@@ -213,6 +213,7 @@ function results(snapshot, again) {
   const exit = currentMap.exits.find((e) => e.id === r.departed)
   const tally = new Map()
   for (const id of r.found) tally.set(id, (tally.get(id) || 0) + 1)
+  const nextContract = r.bonus && contracts[r.nextMission % contracts.length]
   const credited = (r.bonus || 0) + (r.freight || 0) + (r.award || 0) + (r.bounty || 0)
   const payouts = [
     r.award && '带出奖励 +' + num(r.award), r.bounty && '击败奖励 +' + num(r.bounty),
@@ -235,6 +236,7 @@ function results(snapshot, again) {
     ${r.earned ? `<div class="rp-fine rp-rewards">等级 ${r.earned.level}　·　经验 +${r.earned.xp}${r.earned.ticket ? '　·　抽奖券 +1' : ''}</div>` : ''}
     ${payouts.length ? `<div class="rp-fine rp-rewards">${payouts.join('　·　')}</div>` : ''}
     ${r.lost ? `<div class="rp-fine rp-lost">未带出的新物资估值 ${num(r.lost)}　·　下局可将贵重品存入安全箱</div>` : ''}
+    ${nextContract ? `<div class="rp-fine rp-next">下份合约　${nextContract[0]} · ${nextContract[1]}　+${num(nextContract[2])}</div>` : ''}
     ${r.overflow ? `<div class="rp-fine">仓库已满　·　${r.overflow} 件已转入待收取</div>` : ''}
     <div class="rp-stats">
       ${metric('行动用时', time(r.seconds))}

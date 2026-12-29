@@ -301,6 +301,9 @@ export function createRoom({
     if (!seat.report) throw Error('lost ownership of active run')
     seat.report.reason = reason
     seat.report.seconds = Math.floor(state.tick / TICK_HZ)
+    // Pin the following contract to this receipt even if a later action
+    // advances the same account before this seat reconnects.
+    if (seat.report.bonus) seat.report.nextMission = seat.profile.mission
     if (!practice && !seat.driver) onResult?.(seat.profile, seat.p, seat.report)
     if (reason === 'extracted') seat.extractedAt = state.tick
     if (reason === 'eliminated' || reason === 'disconnected' || reason === 'abandoned') {

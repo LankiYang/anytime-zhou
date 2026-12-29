@@ -15,6 +15,12 @@ const folder = 'output/online-test/' + stage + '/',
   root = folder + 'output/toy/'
 assert.ok(readFileSync(root + 'index.html', 'utf8').includes('http://127.0.0.1:15543/api/behavior'))
 const mobile = process.argv.includes('--mobile')
+// Headless machines can opt into software GL with a separate test-only
+// display preference. A recovery run is not a frame-rate benchmark.
+const software = process.env.SOFTWARE_GL === '1'
+const timed = ms => software ? Math.max(60000, ms * 2) : ms
+const quality = Number(process.env.QA_QUALITY)
+if (process.env.QA_QUALITY) assert.ok([25, 50, 100].includes(quality))
 const graphics = process.argv.includes('--graphics')
 const shot = folder + (mobile ? 'mobile-' : '')
 const origin = 'http://127.0.0.1:15544'
@@ -48,9 +54,10 @@ let browser, page
 const errors = []
 try {
   browser = await chromium.launch({
-    channel: 'chrome',
+    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
     headless: true,
     args: [
+      ...(software ? ['--enable-unsafe-swiftshader'] : []),
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
       '--no-proxy-server',
@@ -75,7 +82,12 @@ try {
     await page.route('**/*', (route) =>
       new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort(),
     )
-    page.setDefaultTimeout(18000)
+    page.setDefaultTimeout(timed(18000))
+    if (quality) await page.addInitScript(({ origin, quality }) => {
+      if (location.origin !== origin) return
+      for (const key of ['spillway17.display.v1', 'spillway17.display.v1.touch'])
+        localStorage.setItem(key, JSON.stringify({ quality }))
+    }, { origin, quality })
     page.on('pageerror', (e) => {
       console.log(e.stack?.slice(0, 480))
       errors.push(e.message)
@@ -111,7 +123,7 @@ globalThis.toy={
     page
       .locator(selector + ':visible')
       .first()
-      .click({ timeout: 12000 })
+      .click({ timeout: timed(12000) })
   await page.goto(home)
   if (graphics) {
     await click('[data-lobby=settings]')
@@ -132,7 +144,7 @@ globalThis.toy={
     await click('.ep [data-lobby=confirm]')
   }
   await click('[data-lobby=start]')
-  await page.waitForURL('**/*?play#match=*', { timeout: 18000 })
+  await page.waitForURL('**/*?play#match=*', { timeout: timed(18000) })
   const live = () =>
     page.waitForFunction(
       () =>
@@ -140,7 +152,7 @@ globalThis.toy={
         !document.querySelector('#hud').hidden &&
         document.querySelector('#weapon').textContent,
       null,
-      { timeout: 65000 },
+      { timeout: timed(65000) },
     )
   await live()
   console.log('entered', await page.locator('#weapon').textContent())
@@ -214,6 +226,14 @@ globalThis.toy={
   await page.keyboard.up('KeyC')
   await page.waitForTimeout(900)
   await page.screenshot({ path: shot + 'bag.png' })
+  if (mobile && process.argv.includes('--rotate')) {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.waitForTimeout(1200)
+    await page.screenshot({ path: shot + 'portrait-bag.png' })
+    await page.setViewportSize({ width: 844, height: 390 })
+    await page.waitForTimeout(900)
+    await page.waitForSelector('[data-mode=bag]')
+  }
   await page.keyboard.press('Tab')
   await live()
   await page.close()
@@ -247,7 +267,7 @@ globalThis.toy={
   for (let pass = 0; pass < 3; pass++) {
     for (let cycle = 0; cycle < 8; cycle++) {
       await page.keyboard.press('Tab')
-      await page.waitForSelector('[data-mode=bag]', { timeout: 3000 })
+      await page.waitForSelector('[data-mode=bag]', { timeout: timed(3000) })
       await page.waitForTimeout(155)
       await page.keyboard.press('Tab')
       await live()
@@ -264,6 +284,7 @@ globalThis.toy={
       Math.round(heap.backingStorageSize / 1048576),
     )
   }
+  assert.equal(matches.length, 2)
   assert.deepEqual(errors, [])
 } catch (e) {
   if (!page?.isClosed()) await page?.screenshot({ path: shot + 'failure.png' }).catch(() => {})

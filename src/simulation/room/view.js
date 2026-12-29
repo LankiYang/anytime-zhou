@@ -213,6 +213,7 @@ export function snapshot(seat, room, batch) {
         value: report.value,
         ...(report.overflow ? { overflow: report.overflow } : {}),
         ...(report.lost ? { lost: report.lost } : {}),
+        ...(report.nextMission != null ? { nextMission: report.nextMission } : {}),
         ...(report.award ? { award: report.award, bounty: report.bounty } : {}),
         ...(report.bonus || report.freight || report.verified?.length
           ? { bonus: report.bonus || 0, freight: report.freight || 0, verified: report.verified?.length || 0 }
