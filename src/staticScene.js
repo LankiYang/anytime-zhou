@@ -141,7 +141,7 @@ export function batchCells(cells, target, cadence = 1) {
     mesh.visible = false
     fixTransform(mesh)
     target.add(mesh)
-    groups.push({ parts, active: new Uint8Array(parts.length), mesh })
+    groups.push({ parts, nearby: [], active: [], mesh })
   }
   const view = new Frustum()
   const matrix = new Matrix4()
@@ -149,10 +149,10 @@ export function batchCells(cells, target, cadence = 1) {
   const lastPosition = new Vector3()
   let lastZoom, skipped = 0, lastView, lastRange, lastQuality
   return (camera, shadow, visibility, range, quality) => {
+    const refresh = range === undefined || range !== lastRange
     if (visibility && range !== undefined) {
       if (lastView === visibility.generation && lastRange === range && lastQuality === quality) return
       lastView = visibility.generation
-      lastRange = range
       lastQuality = quality
     }
     // The first frame, a fast turn, zooming out and a teleport cannot reuse
@@ -163,35 +163,38 @@ export function batchCells(cells, target, cadence = 1) {
       skipped++
       return
     }
+    lastRange = range
     skipped = 0
     lastRotation.copy(camera.quaternion)
     lastPosition.copy(camera.position)
     lastZoom = zoom
     if (!visibility) view.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-    for (const { parts, active, mesh } of groups) {
+    for (const { parts, nearby, active, mesh } of groups) {
+      // Reuse distance checks while panning. Keep the original cell order
+      // and compare the actual submitted cells when the range changes.
+      if (refresh) {
+        nearby.length = 0
+        for (const part of parts) if (part.visible) nearby.push(part)
+      }
       // Low and high share transforms, but use different profiles for rounded
       // parts. Buckets are built from the full geometry before any swaps.
       mesh.geometry = parts[0].geometry
       let firstChanged = -1
-      let count = 0
-      for (let i = 0; i < parts.length; i++) {
-        const part = parts[i]
+      let count = 0, used = 0
+      for (const part of nearby) {
         const bounds = part.boundingSphere
-        const show = part.visible && (visibility ? visibility.inView(part) : view.intersectsSphere(bounds) ||
-          (part.castShadow && shadow?.intersectsSphere(bounds))) ? 1 : 0
-        const changed = show && visibility?.trim(part)
-        if (changed || active[i] !== show) {
-          active[i] = show
-          if (firstChanged < 0) firstChanged = count
-        }
-        if (!show) continue
+        if (visibility ? !visibility.inView(part) : !view.intersectsSphere(bounds) &&
+          !(part.castShadow && shadow?.intersectsSphere(bounds))) continue
+        const changed = visibility?.trim(part)
+        if (firstChanged < 0 && (changed || active[used] !== part)) firstChanged = count
+        active[used++] = part
         if (firstChanged >= 0) mesh.instanceMatrix.array.set(part.instanceMatrix.array.subarray(0, part.count * 16), count * 16)
         count += part.count
       }
-      if (firstChanged < 0) continue
+      active.length = used
       mesh.visible = count > 0
       mesh.count = count
-      if (count > firstChanged) {
+      if (firstChanged >= 0 && count > firstChanged) {
         if (mesh.instanceMatrix.updateRanges.length) firstChanged = 0
         mesh.instanceMatrix.clearUpdateRanges()
         mesh.instanceMatrix.addUpdateRange(firstChanged * 16, (count - firstChanged) * 16)

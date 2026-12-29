@@ -365,3 +365,31 @@ test('横竖屏扫视、探身、移动时所有真实入镜点都保留，覆�
     }
   }
 })
+
+test('城市距离边界变更时能缩短尾端、更换等长组、全部隐藏后再恢复', () => {
+  const camera = new PerspectiveCamera(78, 1, .05, 300)
+  const clip = staticVisibility()
+  const parts = [1,2,3].map(x => cell([[x,0,-20]]))
+  const group = new Group()
+  const submit = batchCells(parts, group)
+  clip.begin(camera)
+  const mesh = group.children[0]
+  function check(range, shown) {
+    for (let i = 0; i < parts.length; i++) parts[i].visible = shown.includes(i+1)
+    submit(camera, null, clip, range, 'full')
+    assert.equal(mesh.visible, !!shown.length)
+    assert.deepEqual(values(mesh), shown)
+  }
+  check(0, [1,2,3])
+  const version = mesh.instanceMatrix.version
+  check(1, [1,2])
+  assert.equal(mesh.instanceMatrix.version, version)
+  check(2, [1,3])
+  check(3, [])
+  check(4, [2,3])
+  camera.rotation.y = .3
+  camera.updateMatrixWorld()
+  clip.begin(camera)
+  check(4, [2,3])
+  check(5, [1,2,3])
+})
