@@ -21,6 +21,7 @@ const options = {
   countOnly: process.argv.includes('--counts'),
   detail: process.argv.includes('--detail'),
   pan: process.argv.includes('--pan'),
+  startFrame: Number(process.env.START_FRAME || 0),
   passes: process.argv.includes('--passes'),
   mobile: process.argv.includes('--mobile'),
 }

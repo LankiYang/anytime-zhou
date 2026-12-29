@@ -8,8 +8,9 @@ import { entries } from '../src/content/maps/index.js'
 
 const now = () => performance.now()
 const f = x => +x.toFixed(3)
-const median = values => values.sort((a,b)=>a-b)[Math.floor(values.length/2)]
-window.setupScene = async ({ quality, frames, countOnly, detail, capture, pan, passes }) => {
+const percentile = (values, p) => values.sort((a,b)=>a-b)[Math.floor(values.length * p)]
+const median = values => percentile(values, .5)
+window.setupScene = async ({ quality, frames, countOnly, detail, capture, pan, passes, startFrame }) => {
   const { profile } = loadProfile()
   profile.settings.quality = quality
   const start = now()
@@ -83,9 +84,10 @@ window.setupScene = async ({ quality, frames, countOnly, detail, capture, pan, p
       if (!i) submissions.length=0
       raid.time=2
       if (pan) {
-        raid.p.yaw = entry.yaw + 0.5 * Math.sin(i * 0.068)
-        raid.p.x = entry.x + 2 * Math.sin(i * 0.031)
-        raid.time+=i/60
+        const frame = i + startFrame
+        raid.p.yaw = entry.yaw + 0.5 * Math.sin(frame * 0.068)
+        raid.p.x = entry.x + 2 * Math.sin(frame * 0.031)
+        raid.time+=frame/60
       }
       raid.camera(1/60)
       raid.frame(1/60)
@@ -111,7 +113,11 @@ window.setupScene = async ({ quality, frames, countOnly, detail, capture, pan, p
     return {
       index, name:entry.name, calls:median(calls), triangles:median(triangles),
       ...(!countOnly && {firstMs,medianMs:f(median(durations)),updateMs:f(median(updates)),times:durations.map(f)}),
-      submissionMs:f(median(submissions)), pass, breakdown,image,
+      // This timer covers only CPU preparation of the static scene. The
+      // count-only draw time includes CPU command submission but no GPU draw.
+      submissionMs: f(median(submissions)), submissionP95: f(percentile(submissions, .95)),
+      ...(countOnly && { cpuMs: f(median(durations)), cpuP95: f(percentile(durations,.95)) }),
+      pass, breakdown, image,
     }
   }
   const ext=gl.getExtension('WEBGL_debug_renderer_info')

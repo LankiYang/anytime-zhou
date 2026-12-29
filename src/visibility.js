@@ -23,6 +23,13 @@ function saveBox(bounds, i) {
 // Test a page once before visiting its members, in particular on large roofs,
 // the valley floor and groundcover. Mixed pages retain the exact leaf test.
 const pageSize = 32
+function membership(length) {
+  // A 32-bit word per page, including the partial page at the end.
+  const masks = new Int32Array(Math.ceil(length / pageSize)).fill(-1)
+  if (length % pageSize) masks[masks.length - 1] = -1 >>> (pageSize - length % pageSize)
+  return { length, masks }
+}
+
 function pages(bounds) {
   if (bounds.length < pageSize * 6) return null
   const result = new Float32Array(Math.ceil(bounds.length / (pageSize * 6)) * 6)
@@ -52,7 +59,7 @@ function indexed(mesh) {
   }
   const index = new BufferAttribute(source.slice(), 1).setUsage(DynamicDrawUsage)
   g.setIndex(index)
-  return { mesh, source, index, bounds, pages: pages(bounds), active: new Uint8Array(n).fill(1) }
+  return { mesh, source, index, bounds, pages: pages(bounds), ...membership(n) }
 }
 
 function instanceBounds(row, mesh) {
@@ -61,7 +68,7 @@ function instanceBounds(row, mesh) {
   row.geometry = g
   const grass = g.attributes.patchOrigin
   if (!grass && !g.boundingBox) g.computeBoundingBox()
-  for (let i = 0; i < row.active.length; i++) {
+  for (let i = 0; i < row.length; i++) {
     if (grass) {
       // Groundcover positions are displaced on the GPU, including slope and wind.
       point.fromBufferAttribute(grass, i)
@@ -95,7 +102,7 @@ function instances(mesh, wind) {
       attr: attr.setUsage(DynamicDrawUsage), source: attr.array.slice(),
     })),
     bounds: new Float32Array(count * 6),
-    active: new Uint8Array(count).fill(1),
+    ...membership(count),
   }
 }
 
@@ -110,8 +117,10 @@ function upload(attribute, start, end) {
 
 // Work on the packed box data. The sign of the plane normal selects the
 // farthest corner; no Box3 or temporary vectors are needed in the hot loop.
-function intersects(planes, bounds, i) {
-  for (let j = 0; j < 6; j++) {
+function intersects(planes, bounds, i, mask) {
+  while (mask) {
+    const j = 31 - Math.clz32(mask)
+    mask ^= 1 << j
     const { normal: n, constant } = planes[j]
     if (n.x * bounds[n.x >= 0 ? i + 3 : i] + n.y * bounds[n.y >= 0 ? i + 4 : i + 1] +
         n.z * bounds[n.z >= 0 ? i + 5 : i + 2] + constant < -0.001) return false
@@ -128,17 +137,53 @@ function intersectsSphere(planes, { center, radius }) {
   return true
 }
 
-// 0 outside, 1 straddling, 2 entirely inside. Taking the maximum across
-// all render passes is conservative even when their frusta overlap.
+// -1 outside, 0 entirely inside. A mixed page only has to test the
+// planes it straddles, independently for each render pass.
 function classify(planes, bounds, i) {
-  let mixed = false
+  let mask = 0
   for (let j = 0; j < 6; j++) {
     const { normal: n, constant } = planes[j]
     const x = n.x >= 0 ? 3 : 0, y = n.y >= 0 ? 4 : 1, z = n.z >= 0 ? 5 : 2
-    if (n.x * bounds[i+x] + n.y * bounds[i+y] + n.z * bounds[i+z] + constant < -0.001) return 0
-    if (!mixed && n.x * bounds[i+3-x] + n.y * bounds[i+5-y] + n.z * bounds[i+7-z] + constant < -0.001) mixed = true
+    if (n.x * bounds[i+x] + n.y * bounds[i+y] + n.z * bounds[i+z] + constant < -0.001) return -1
+    if (n.x * bounds[i+3-x] + n.y * bounds[i+5-y] + n.z * bounds[i+7-z] + constant < -0.001) mask |= 1 << j
   }
-  return mixed ? 1 : 2
+  return mask
+}
+
+// Compact adjacent visible runs at once, especially the long stretches of
+// indexed terrain. The source data remains untouched across turns and LODs.
+function copyRun(row, start, end, at) {
+  if (row.index) {
+    row.index.array.set(row.source.subarray(start * batch, end * batch), at * batch)
+  } else {
+    for (const { attr, source } of row.attributes) {
+      const size = attr.itemSize
+      if (end - start === 1) {
+        for (let j = 0; j < size; j++) attr.array[at * size + j] = source[start * size + j]
+      } else attr.array.set(source.subarray(start * size, end * size), at * size)
+    }
+  }
+}
+
+function visibleBits(view, sun, water, row, start, width) {
+  const { pages, bounds } = row
+  const at = start / pageSize * 6
+  const main = pages ? classify(view.planes, pages, at) : 63
+  const full = width === pageSize ? -1 : -1 >>> (pageSize - width)
+  if (!main || water === unbounded) return full
+  const light = !sun ? -1 : pages ? classify(sun.planes, pages, at) : 63
+  if (!light) return full
+  const lake = !water ? -1 : pages ? classify(water.planes, pages, at) : 63
+  if (!lake) return full
+  if (main < 0 && light < 0 && lake < 0) return 0
+  let bits = 0
+  for (let i = 0; i < width; i++) {
+    const offset = (start + i) * 6
+    if ((main > 0 && intersects(view.planes, bounds, offset, main)) ||
+        (light > 0 && intersects(sun.planes, bounds, offset, light)) ||
+        (lake > 0 && intersects(water.planes, bounds, offset, lake))) bits |= 1 << i
+  }
+  return bits
 }
 
 export function staticVisibility() {
@@ -201,53 +246,45 @@ export function staticVisibility() {
   }
 
   function select(mesh, row) {
-    const { bounds, active, index, source, attributes } = row
+    const { length, masks, index } = row
     const sun = mesh.castShadow && shadow
     const water = (mesh.layers.mask & 1) && mirror
-    let count = 0
-    let first = -1
-    let page = 1
-    for (let i = 0; i < active.length; i++) {
-      if (row.pages && i % pageSize === 0) {
-        const at = i / pageSize * 6
-        page = classify(view.planes, row.pages, at)
-        if (page < 2 && sun) page = Math.max(page, classify(sun.planes, row.pages, at))
-        if (page < 2 && water) page = water === unbounded ? 2 : Math.max(page, classify(water.planes, row.pages, at))
-      }
-      let show = page >> 1
-      if (page === 1) {
-        const offset = i * 6
-        show = intersects(view.planes, bounds, offset) || (sun && intersects(sun.planes, bounds, offset)) ||
-          (water && (water === unbounded || intersects(water.planes, bounds, offset))) ? 1 : 0
-      }
-      if (show !== active[i]) {
+    let count = 0, first = -1
+    for (let page = 0; page < masks.length; page++) {
+      const start = page * pageSize
+      const width = Math.min(length - start, pageSize)
+      let bits = visibleBits(view, sun, water, row, start, width)
+      if (bits !== masks[page]) {
         if (first < 0) first = count
-        active[i] = show
+        masks[page] = bits
       }
-      if (!show) continue
-      if (index) {
-        const start = i * batch
-        const length = Math.min(batch, source.length - start)
-        if (first >= 0) index.array.set(source.subarray(start, start + length), count)
-        count += length
-      } else {
-        if (first >= 0) {
-          for (const { attr, source } of attributes) {
-            const size = attr.itemSize
-            for (let j = 0; j < size; j++) attr.array[count * size + j] = source[i * size + j]
-          }
-        }
-        count++
+      // Iterate runs of ones, preserving the original order. Shifting by
+      // 32 in JavaScript acts like a shift by 0, so terminate explicitly.
+      let offset = 0
+      while (bits) {
+        const skip = 31 - Math.clz32(bits & -bits)
+        bits >>>= skip
+        offset += skip
+        const run = bits === 0xffffffff ? 32 : 31 - Math.clz32(~bits & (bits + 1))
+        if (first >= 0) copyRun(row, start + offset, start + offset + run, count)
+        count += run
+        offset += run
+        if (offset >= width) break
+        bits >>>= run
       }
     }
     if (first < 0) return false
     if (index) {
-      mesh.geometry.setDrawRange(0, count)
-      upload(index, first, count)
+      // Only the last source batch can be short.
+      const lastBit = 1 << ((length - 1) % pageSize)
+      const tail = masks[masks.length - 1] & lastBit ? length * batch - row.source.length : 0
+      const elements = count * batch - tail
+      mesh.geometry.setDrawRange(0, elements)
+      upload(index, first * batch, elements)
     } else {
       if (mesh.isInstancedMesh) mesh.count = count
       else mesh.geometry.instanceCount = count
-      for (const { attr } of attributes) upload(attr, first * attr.itemSize, count * attr.itemSize)
+      for (const { attr } of row.attributes) upload(attr, first * attr.itemSize, count * attr.itemSize)
     }
     return true
   }

@@ -235,3 +235,52 @@ test('主线程堵塞后先处理积压的快照，真正无响应仍在原超�
   assert.equal(stale(22200,11900), 'wait')
   assert.equal(stale(22451,11900), 'retry')
 })
+
+test('整页、位 31、末尾不足一页的实例都按原顺序压实，换视角后能恢复', () => {
+  const camera = new PerspectiveCamera(75, 1, .1, 200)
+  for (const size of [1, 15, 31, 32, 33, 63, 64, 65, 223]) {
+    for (const bits of [0, 1, 0x80000000, 0xffffffff, 0x7fffffff, 0x55555555, 0xf3f00fe0]) {
+      const points = Array.from({ length: size }, (_, i) => [i / 32, 0, bits & (1 << (i % 32)) ? -48 : 48])
+      const obj = cell(points, true)
+      const c = staticVisibility()
+      for (const side of [-1, 1, -1]) {
+        camera.rotation.y = side === 1 ? Math.PI : 0
+        camera.updateMatrixWorld()
+        c.begin(camera)
+        c.trim(obj)
+        const kept = points.filter(p => Math.sign(p[2]) === side).map(p => p[0])
+        assert.deepEqual(values(obj), kept)
+        assert.deepEqual(red(obj), kept)
+        const version = obj.instanceMatrix.version
+        camera.position.y += .6
+        camera.updateMatrixWorld()
+        c.begin(camera)
+        c.trim(obj)
+        assert.equal(obj.instanceMatrix.version, version)
+        camera.position.y = 0
+      }
+    }
+  }
+})
+
+test('地表末批不足 32 个三角形时，可见索引数不包含空尾或上个视角残留', () => {
+  const xyz = []
+  const near = [], far = []
+  for (let i = 0; i < 2101; i++) {
+    const z = Math.floor(i / 32) % 4 < 2 ? -15 : 15
+    xyz.push(0,0,z, 1,0,z, 0,1,z)
+    const offset = i * 3
+    ;(z < 0 ? near : far).push(offset, offset + 1, offset + 2)
+  }
+  const g = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(xyz, 3))
+  const clip = staticVisibility()
+  clip.add(new Mesh(g, material))
+  const cam = new PerspectiveCamera(68, 1, 0.1, 100)
+  for (const want of [near, far, near]) {
+    cam.rotation.y = want === near ? 0 : Math.PI
+    cam.updateMatrixWorld()
+    clip.begin(cam)
+    assert.equal(g.drawRange.count, want.length)
+    assert.deepEqual(g.index.array.slice(0, want.length), Uint16Array.from(want))
+  }
+})
