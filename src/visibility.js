@@ -199,22 +199,34 @@ export function staticVisibility() {
   const forward = new Vector3()
   let mirror, shadow, reusable = false, generation = 0
 
+  // A small guard for breathing/sway. When turning, allow a larger guard for
+  // up to three more frames. It spends a few more offscreen triangles to
+  // avoid rebuilding and re-uploading the visible buffers every frame.
+  const still = 0.008, turning = 0.036
+  let tolerance = still, reuse = 0
   function begin(camera, sun, tide) {
+    let angle = still
     if (reusable && !sun && tide === undefined && projection.equals(camera.projectionMatrix) &&
-        position.distanceToSquared(camera.position) <= 0.16 &&
-        Math.abs(rotation.dot(camera.quaternion)) >= Math.cos(0.004)) return
+        position.distanceToSquared(camera.position) <= 0.16) {
+      const delta = Math.abs(rotation.dot(camera.quaternion))
+      if (delta >= Math.cos(tolerance * 0.5)) {
+        if (tolerance === still || ++reuse < 4) return
+      } else if (delta >= Math.cos(turning * 1.5)) angle = turning
+    }
     generation++
     matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     view.setFromProjectionMatrix(matrix)
-    // Include a 40 cm step and up to .008 rad of camera sway. A visible
-    // point's range is bounded by its forward depth times the corner ray.
-    // Expand each plane by that angular margin *and* the translation; a
-    // turn, scope, aspect change, shadow refresh or reflection rebuilds it.
+    // Include a 40 cm step and the chosen rotation budget. A visible point's
+    // range is bounded by its forward depth times the corner ray. Limit the
+    // margin both for wide aspect ratios and for narrow aim-down-sight views.
+    // A zoom, larger turn, shadow refresh or reflection always rebuilds it.
     const e = camera.projectionMatrix.elements
     const ray = Math.hypot(1, (1 + Math.abs(e[8])) / e[0], (1 + Math.abs(e[9])) / e[5])
     reusable = camera.isPerspectiveCamera && !sun && tide === undefined && ray < 10
     if (reusable) {
-      const slope = 0.008 * ray / (1 - 0.008 * ray)
+      reuse = 0
+      tolerance = Math.min(angle, 0.085 / ray, Math.max(still, 0.08 / Math.max(e[0], e[5])))
+      const slope = tolerance * ray / (1 - tolerance * ray)
       projection.copy(camera.projectionMatrix)
       position.copy(camera.position)
       rotation.copy(camera.quaternion)

@@ -316,3 +316,52 @@ test('地表末批不足 32 个三角形时，可见索引数不包含空尾或�
     assert.deepEqual(g.index.array.slice(0, want.length), Uint16Array.from(want))
   }
 })
+
+test('连续转向复用扩大后的可见范围，停下自动收紧，骤转、变焦和阴影刷新即时重算', () => {
+  const clip = staticVisibility()
+  const cam = new PerspectiveCamera(68, 16/9, .055, 830)
+  const turn = yaw => {
+    cam.rotation.y = yaw
+    cam.updateMatrixWorld()
+    clip.begin(cam)
+    return clip.generation
+  }
+  const g = turn(0)
+  assert.equal(turn(.03), g + 1)
+  assert.equal(turn(.062), g + 1)
+  assert.equal(turn(.062), g + 1)
+  assert.equal(turn(.062), g + 1)
+  assert.equal(turn(.062), g + 2)
+  assert.equal(turn(2.5), g + 3)
+  assert.equal(turn(2.53), g + 4)
+  cam.zoom = 3
+  cam.updateProjectionMatrix()
+  assert.equal(turn(2.54), g + 5)
+  clip.begin(cam, new Frustum())
+  assert.equal(clip.generation, g + 6)
+})
+
+test('横竖屏扫视、探身、移动时所有真实入镜点都保留，覆盖宽视野、放大和偏心投影', () => {
+  const points = Array.from({ length: 1400 }, (_, i) =>
+    new Vector3(i - 700, ((i * 157) % 480) - 240, 380 - (i * 181) % 1024))
+  const matrix = new Matrix4(), view = new Frustum()
+  for (const [w,h] of [[1440,810],[844,390],[390,844]]) {
+    const mesh = cell(points.map(p => p.toArray()))
+    const clip = staticVisibility()
+    const cam = new PerspectiveCamera(82, w/h, .055, 830)
+    for (let i = 0; i < 144; i++) {
+      cam.position.set(3 * Math.sin(i * .05), 1.7 + .1 * Math.sin(i), i * .075)
+      cam.rotation.set(.15 * Math.sin(i * .05), -.76 + i * .023, .07 * Math.cos(i * .12))
+      cam.zoom = i >= 96 ? 2.6 : 1
+      if (i === 55) cam.setViewOffset(w, h, w * .21, h * .06, w, h)
+      cam.updateProjectionMatrix()
+      cam.updateMatrixWorld()
+      view.setFromProjectionMatrix(matrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
+      clip.begin(cam)
+      clip.trim(mesh)
+      const kept = new Set(values(mesh))
+      for (const point of points)
+        if (view.containsPoint(point)) assert.ok(kept.has(point.x), w + ' frame ' + i + ' x=' + point.x)
+    }
+  }
+})
