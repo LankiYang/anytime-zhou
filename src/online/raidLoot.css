@@ -30,6 +30,8 @@
   background: linear-gradient(164deg, #0c1519ed, #070f14e6 75%);
 }
 #online-panel .wh-carried { grid-template-rows: 2.8em minmax(0, 1fr) 2.9em; }
+#online-panel .rp-choices .rp-goal { font-size: 1em; line-height: 1.28; }
+#online-panel .rp-goal b { color: var(--rp-aqua); }
 #online-panel .rp-pane { margin-left: var(--gutter); }
 #online-panel .rp-pane > h2 { min-height: 2.8em; }
 #online-panel .rp-spoils > h2 {

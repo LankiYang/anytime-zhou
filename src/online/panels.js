@@ -286,6 +286,17 @@ function equipActions(gear, part) {
   }).join('')
 }
 
+// Use the idle action strip so the next goal stays visible even while a
+// pickup toast is on screen. Never take space away from item actions.
+function mobileGoal(haul) {
+  if (!haul || !(haul.exposed || haul.safe || haul.cash) || !mobile()) return ''
+  const goal = nextAward(haul)
+  const left = goal ? [goal.sites && '再搜 ' + goal.sites + ' 箱', goal.value && '估值差 ' + num(goal.value)]
+    .filter(Boolean).join(' · ') : ''
+  return '<span class="rp-goal"><b>带出奖' + (goal ? '升至 ' + num(goal.award) : '已满档 ' + num(haul.award)) +
+    '</b>' + (left ? '<br>' + left : '') + '</span>'
+}
+
 function selection(p, pick) {
   const id = pick?.id
   if (!id) return '<span>单击选择 · 拖到目标上直接互换</span>'
@@ -390,10 +401,10 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
         '　',
       )
     const haul = p.haul
-    const goal = haul && nextAward(haul)
+    const goal = haul && !mobile() && nextAward(haul)
     const money = haul && (haul.exposed || haul.safe || haul.cash)
       ? '随身 ' + num(haul.exposed) + '　安全箱 ' + num(haul.safe) + '　撤离奖金 +' + num(haul.cash) +
-        (goal && !mobile() ? '　·　带出奖升至 ' + num(goal.award) + ' 还需 ' + [goal.value && '估值 ' + num(goal.value), goal.sites && '搜 ' + goal.sites + ' 箱'].filter(Boolean).join(' 和 ') : '')
+        (goal ? '　·　带出奖升至 ' + num(goal.award) + ' 还需 ' + [goal.value && '估值 ' + num(goal.value), goal.sites && '搜 ' + goal.sites + ' 箱'].filter(Boolean).join(' 和 ') : '')
       : ''
     const help = mobile() ? '双击丢弃或拾取 · 长按拖动互换' : '双击丢弃或拾取　·　拖到目标上互换　·　Shift 旋转'
     text('hint', active ? hint.message : detail || money || help)
@@ -534,6 +545,11 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
     $('scan').classList.toggle('rp-working', scanning)
     const grid = $('grid')
     const changed = revision !== search.revision
+    // A revision can remove our highlight, including a teammate taking it.
+    if (changed) {
+      discovery = null
+      $('discovery').hidden = true
+    }
     if (changed || shown !== items.length) {
       for (let i = changed ? 0 : shown; i < items.length; i++) {
         const id = items[i]
@@ -581,9 +597,10 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
   function choices() {
     const p = snapshot.self
     const inspecting = gun && picked && firearm(picked.id)
-    if (!render('choices', JSON.stringify([picked, !!inspecting, !!p.heal, p.hp >= p.maxHp]), () =>
+    const goal = !picked && mobileGoal(p.haul)
+    if (!render('choices', JSON.stringify([picked, !!inspecting, !!p.heal, p.hp >= p.maxHp, goal]), () =>
       inspecting && parts[gun.id].k === 'weapon'
-        ? '<span>拖出配件拆下 · 拖入同类槽位安装</span>' : selection(p, inspecting ? null : picked))) return
+        ? '<span>拖出配件拆下 · 拖入同类槽位安装</span>' : goal || selection(p, inspecting ? null : picked))) return
     const last = root.querySelector('[data-selected]')
     last?.removeAttribute('data-selected')
     if (last?.hasAttribute('aria-pressed')) last.setAttribute('aria-pressed', 'false')

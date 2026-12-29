@@ -88,6 +88,16 @@ try {
     await show(after)
     assert.match(await page.locator('[data-rp="hint"]').innerText(), /已收取 4 件物资.*29,680/)
     assert.equal(after.self.haul.cash, 7400)
+    assert.ok(await find.isHidden(), '容器里的高价值物资取走后应清掉旧提示')
+    await shot('packed')
+    if (touch) {
+      const next = await visibleControl('.rp-goal')
+      assert.match(await next.innerText(), /带出奖升至 2,200.*再搜 1 箱 · 估值差 5,320/s)
+      assert.ok(await next.evaluate(el => el.scrollWidth <= el.clientWidth && el.parentElement.scrollHeight <= el.parentElement.clientHeight + 1))
+      await page.locator('[data-room-action="pick"][data-key="bag"]').first().tap()
+      assert.ok(await next.isHidden())
+      await visibleControl('[data-room-action="secure"]')
+    }
     step(EXIT_SECONDS * TICK_HZ - room.tick)
     await show(player.read())
     await shot('exit')
