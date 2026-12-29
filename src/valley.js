@@ -197,14 +197,41 @@ export function onBranchDeck(x, z, pad) {
     if (Math.abs(z - deck.z) < deck.width * 0.5 + pad && Math.abs(x - deck.x) < deck.length * 0.5 + pad) return true
   return false
 }
+// Scatter, the relief grid, navigation and the physical map all query the
+// same polygon. A horizontal ray only needs the edges crossing its z band.
+// Preserve the original half-open comparison and intersection arithmetic at
+// vertices, including the exact perimeter used by the server.
+const bandWidth = 32
+const bands = Array.from({ length: Math.floor((limits.z * 2) / bandWidth) + 1 }, () => [])
+const bandOf = z => Math.floor((z + limits.z) / bandWidth)
+const edges = perimeter.map(([x, z], i) => {
+  const [bx, bz] = perimeter[(i + perimeter.length - 1) % perimeter.length]
+  const dx = bx - x, dz = bz - z
+  const edge = { x, z, dx, dz, bz, length2: dx * dx + dz * dz }
+  for (let k = bandOf(Math.min(bz, z)); k <= bandOf(Math.max(bz, z)); k++) bands[k].push(edge)
+  return edge
+})
+
 export function inside(x, z) {
+  const band = bands[bandOf(z)]
+  if (!band) return false
   let ok = false
-  for (let i = 0, j = perimeter.length - 1; i < perimeter.length; j = i++) {
-    const [ax, az] = perimeter[i],
-      [bx, bz] = perimeter[j]
-    if (az > z !== bz > z && x < ax + ((z - az) * (bx - ax)) / (bz - az)) ok = !ok
+  for (let i = 0; i < band.length; i++) {
+    const e = band[i]
+    if (e.z > z !== e.bz > z && x < e.x + ((z - e.z) * e.dx) / e.dz) ok = !ok
   }
   return ok
+}
+
+export function setback(x, z) {
+  if (inside(x, z)) return 0
+  let best = Infinity
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i]
+    const t = Math.max(0, Math.min(1, ((x - e.x) * e.dx + (z - e.z) * e.dz) / e.length2))
+    best = Math.min(best, (x - e.x - t * e.dx) ** 2 + (z - e.z - t * e.dz) ** 2)
+  }
+  return Math.sqrt(best)
 }
 export function outer(x, z) {
   return Math.abs(x) > 180 || Math.abs(z) > 156

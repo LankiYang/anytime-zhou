@@ -97,6 +97,7 @@ export function reedBeds(root, time) {
   const rand = randomSequence(835755)
   const models = [reedGeometry(rand), reedGeometry(rand)]
   const m = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide, emissive: 0x10170d })
+  m.userData.bend = 'reeds'
   m.onBeforeCompile = (shader) => {
     shader.uniforms.now = time
     shader.vertexShader =

@@ -27,3 +27,23 @@ export function watchGraphics(canvas, { suspend, restore }) {
   })
   return () => lost
 }
+
+// A suspended tab or a long shader compilation can put RAF ahead of a
+// backlog of WebSocket events. Allow one event-loop turn for those events
+// without extending the timeout for a genuinely silent, responsive client.
+export function roomWatchdog(timeoutMs = 4800) {
+  let previous = -Infinity, suspect = -Infinity, since = 0
+  return (now, received) => {
+    const stalled = now - previous > 500
+    previous = now
+    if (now - received <= timeoutMs) {
+      suspect = -Infinity
+      return 'live'
+    }
+    if (suspect === received) return now - since >= 250 ? 'retry' : 'wait'
+    if (!stalled) return 'retry'
+    suspect = received
+    since = now
+    return 'wait'
+  }
+}

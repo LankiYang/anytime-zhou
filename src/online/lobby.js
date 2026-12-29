@@ -1,3 +1,4 @@
+import { framePacer } from '../framePacing.js'
 import { record } from './behavior.js'
 import { compactGraphics } from '../device.js'
 import { changeScreen, clearDestination } from './navigation.js'
@@ -1088,13 +1089,16 @@ export async function startLobby({ canvas, info, sound, initial }) {
         catalog.draw(dt)
       } else stage.draw(dt)
     }
+    const pacer = framePacer(render.renderer.getContext(), canvas)
     draw(0.016)
+    pacer.submitted()
     statusLine.remove()
     let last = performance.now()
     function frame(now) {
       if (redirect) return
-      if (!document.hidden && (range.active() || now - last >= 1000 / (render.lowQuality ? 24 : 40))) {
+      if (!document.hidden && (range.active() || now - last >= 1000 / (render.lowQuality ? 24 : 40)) && pacer.available()) {
         draw(Math.min(0.1, (now - last) / 1000))
+        pacer.submitted()
         last = now
       }
       requestAnimationFrame(frame)

@@ -6,7 +6,7 @@ import { accessTracks } from './approaches.js'
 import { inlet } from './coast.js'
 import {
   terrainGrid,
-  inside,
+  setback,
   channels,
   channelAt,
   sites,
@@ -64,19 +64,6 @@ export function relief(scene, palette, contact) {
     const north = sample(a, b) * (1 - u) + sample(a + 1, b) * u
     const south = sample(a, b + 1) * (1 - u) + sample(a + 1, b + 1) * u
     return north * (1 - v) + south * v
-  }
-  function setback(x, z) {
-    if (inside(x, z)) return 0
-    let best = Infinity
-    for (let i = 0, j = perimeter.length - 1; i < perimeter.length; j = i++) {
-      const [a, b] = perimeter[i],
-        [c, d] = perimeter[j],
-        dx = c - a,
-        dz = d - b
-      const t = Math.max(0, Math.min(1, ((x - a) * dx + (z - b) * dz) / (dx * dx + dz * dz)))
-      best = Math.min(best, (x - a - t * dx) ** 2 + (z - b - t * dz) ** 2)
-    }
-    return Math.sqrt(best)
   }
   const ext = 46,
     row = n + 2 * ext
@@ -379,7 +366,7 @@ export function relief(scene, palette, contact) {
   escarpment.setAttribute('color', new T.Float32BufferAttribute(shades, 3))
   escarpment.setIndex(faces)
   escarpment.computeVertexNormals()
-  mesh(root, escarpment, cliffs)
+  const walls = mesh(root, escarpment, cliffs)
   // Rock shelves just behind the playable rim extend the geology into
   // the sightline. Roots sink into the sampled wall, not the flat survey.
   function skyline({scan,tree}){
@@ -410,5 +397,5 @@ export function relief(scene, palette, contact) {
       }
     }
   }
-  return {skyline,root,updateForest}
+  return { skyline, root, updateForest, floor, walls }
 }

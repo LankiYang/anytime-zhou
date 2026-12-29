@@ -1,5 +1,6 @@
+import { staticVisibility } from './visibility.js'
 import { graphicsProfile } from './device.js'
-import { batchCells, fixTransform, freezeSubtree, spatialSectors, visibilityRanges } from './staticScene.js'
+import { batchCells, terrainBatches, fixTransform, freezeSubtree, spatialSectors, visibilityRanges } from './staticScene.js'
 import { RAID_SECONDS } from './simulation/timing.js'
 import { officeDetail } from './officeDetail.js'
 import { reliefTable } from './reliefTable.js'
@@ -499,6 +500,21 @@ export function expand(scene, arch, props, add, solids, palette) {
     o.scale.y === 1 &&
     o.scale.z === 1
   const scratchSphere = new T.Sphere()
+  const water = range.root.children.filter(o => o.userData.reflectionHeight)
+  const terrainCells = []
+  const visibility = staticVisibility()
+  visibility.add(range.floor)
+  visibility.add(range.walls)
+  let propsList
+  const batchesOutside = terrainBatches(group(sky))
+  function detachable(cell) {
+    return cell.isInstancedMesh && !cell.material.transparent && !cell.morphTexture && !cell.children.length
+  }
+  function submitOutside(cell, merge, wind) {
+    if (!cell.visible || !visibility.inView(cell)) return
+    const changed = visibility.trim(cell, wind)
+    if (merge) batchesOutside.append(cell, changed)
+  }
   for (const part of range.root.children.slice()) {
     if (!isIdentity(part)) continue
     let sphere = null
@@ -531,6 +547,8 @@ export function expand(scene, arch, props, add, solids, palette) {
       if (part.isGroup) part.traverse(fixTransform)
       continue
     }
+    const merge = part.isGroup ? part.children.every(detachable) : detachable(part)
+    terrainCells.push({ part, merge })
     if (layer1) nearSectors.add(part, sphere.center.x, sphere.center.z, sphere.radius + 130)
     else farSectors.add(part, sphere.center.x, sphere.center.z, sphere.radius + 640)
   }
@@ -559,7 +577,32 @@ export function expand(scene, arch, props, add, solids, palette) {
     // casters or rebuild all city batches every frame while it is disabled.
     const shadow = sun?.castShadow && sun.shadow.needsUpdate ? sun.shadow : null
     shadow?.updateMatrices(sun)
-    submitCells(camera, shadow?.getFrustum())
+    if (!propsList) {
+      // World finishes merging the central buildings after expanding the map.
+      for (const wall of arch.children) visibility.add(wall)
+      propsList = props.children.slice()
+      for (const prop of propsList) if (detachable(prop)) prop.removeFromParent()
+      for (const entry of terrainCells) {
+        entry.sector = entry.part.parent
+        if (entry.merge) entry.part.removeFromParent()
+      }
+    }
+    let tide
+    for (const sheet of water) {
+      const level = sheet.userData.reflectionHeight(camera, scene.userData.lowQuality)
+      if (level !== undefined) tide = tide === undefined ? level : Infinity
+    }
+    const frustum = shadow?.getFrustum()
+    visibility.begin(camera, frustum, tide)
+    submitCells(camera, frustum, visibility, ranges.revision, previousQuality)
+    if (props.visible) for (const prop of propsList) submitOutside(prop, !prop.parent, false)
+    for (const { part, sector, merge } of terrainCells) {
+      if (!part.visible || !sector.visible) continue
+      if (part.isGroup) {
+        for (const cell of part.children) submitOutside(cell, merge, true)
+      } else submitOutside(part, merge, true)
+    }
+    batchesOutside.flush()
   }
   let previousQuality
   let propCullFrame = 0
@@ -602,7 +645,7 @@ export function expand(scene, arch, props, add, solids, palette) {
     const propMoved = !Number.isFinite(propCullX) || (p.x - propCullX) ** 2 + (p.z - propCullZ) ** 2 >= 16
     const propCullDue = propMoved || propCullFrame++ % graphicsProfile.staticCadence === 0 || tunnel !== previousTunnel
     if (!tunnel && propCullDue) {
-      for (const obj of props.children) {
+      for (const obj of propsList ?? props.children) {
         const c = obj.boundingSphere.center
         obj.visible = (c.x - p.x) ** 2 + (c.z - p.z) ** 2 < obj.userData.range ** 2
       }

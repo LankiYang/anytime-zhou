@@ -1,4 +1,4 @@
-import { DynamicDrawUsage, Frustum, Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three'
+import { DynamicDrawUsage, Frustum, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three'
 
 function noop() {}
 
@@ -89,7 +89,7 @@ export function visibilityRanges(margin = 12, cadence = 1) {
     })
     originX = lastX = undefined
   }
-  let updates = 0
+  let updates = 0, revision = 0
   function update({ x, z }) {
     if (x === lastX && z === lastZ) return
     updates++
@@ -105,11 +105,13 @@ export function visibilityRanges(margin = 12, cadence = 1) {
     }
     for (const entry of rebuild ? all : boundary) {
       const d = (entry.x - x) ** 2 + (entry.z - z) ** 2
-      entry.node.visible = d < entry.limit
+      const visible = d < entry.limit
+      if (entry.node.visible !== visible) revision++
+      entry.node.visible = visible
       if (rebuild && d >= entry.inner && d <= entry.outer) boundary.push(entry)
     }
   }
-  return { add, update }
+  return { add, update, get revision() { return revision } }
 }
 
 // The static city cells live in world coordinates and have matrix-only instances.
@@ -142,12 +144,18 @@ export function batchCells(cells, target, cadence = 1) {
   const matrix = new Matrix4()
   const lastRotation = new Quaternion()
   const lastPosition = new Vector3()
-  let lastZoom, skipped = 0
-  return (camera, shadow) => {
+  let lastZoom, skipped = 0, lastView, lastRange, lastQuality
+  return (camera, shadow, visibility, range, quality) => {
+    if (visibility && range !== undefined) {
+      if (lastView === visibility.generation && lastRange === range && lastQuality === quality) return
+      lastView = visibility.generation
+      lastRange = range
+      lastQuality = quality
+    }
     // The first frame, a fast turn, zooming out and a teleport cannot reuse
     // the previous view. In particular, never skip the first non-shadow pass.
     const zoom = camera.projectionMatrix.elements[5]
-    if (cadence > 1 && !shadow && skipped < cadence - 1 && zoom === lastZoom &&
+    if (!visibility && cadence > 1 && !shadow && skipped < cadence - 1 && zoom === lastZoom &&
         Math.abs(lastRotation.dot(camera.quaternion)) > 0.9998 && lastPosition.distanceToSquared(camera.position) < 1) {
       skipped++
       return
@@ -156,7 +164,7 @@ export function batchCells(cells, target, cadence = 1) {
     lastRotation.copy(camera.quaternion)
     lastPosition.copy(camera.position)
     lastZoom = zoom
-    view.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    if (!visibility) view.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
     for (const { parts, active, mesh } of groups) {
       // Low and high share transforms, but use different profiles for rounded
       // parts. Buckets are built from the full geometry before any swaps.
@@ -166,24 +174,102 @@ export function batchCells(cells, target, cadence = 1) {
       for (let i = 0; i < parts.length; i++) {
         const part = parts[i]
         const bounds = part.boundingSphere
-        const show = part.visible && (view.intersectsSphere(bounds) ||
+        const show = part.visible && (visibility ? visibility.inView(part) : view.intersectsSphere(bounds) ||
           (part.castShadow && shadow?.intersectsSphere(bounds))) ? 1 : 0
-        if (active[i] !== show) {
+        const changed = show && visibility?.trim(part)
+        if (changed || active[i] !== show) {
           active[i] = show
           if (firstChanged < 0) firstChanged = count
         }
         if (!show) continue
-        if (firstChanged >= 0) mesh.instanceMatrix.array.set(part.instanceMatrix.array, count * 16)
+        if (firstChanged >= 0) mesh.instanceMatrix.array.set(part.instanceMatrix.array.subarray(0, part.count * 16), count * 16)
         count += part.count
       }
       if (firstChanged < 0) continue
       mesh.visible = count > 0
       mesh.count = count
       if (count > firstChanged) {
+        if (mesh.instanceMatrix.updateRanges.length) firstChanged = 0
         mesh.instanceMatrix.clearUpdateRanges()
         mesh.instanceMatrix.addUpdateRange(firstChanged * 16, (count - firstChanged) * 16)
         mesh.instanceMatrix.needsUpdate = true
       }
     }
   }
+}
+
+// Terrain cells independently change LOD, even within the same grove. Group
+// the visible cells by their *current* geometry and material. The source nodes
+// stay with the LOD controller, and the target only holds reusable GPU buffers.
+export function terrainBatches(target) {
+  const buckets = new Map()
+  function append(cell, changed) {
+    if (!cell.count) return
+    const key = [cell.geometry.id, cell.material.id, cell.layers.mask, cell.castShadow,
+      cell.receiveShadow, !!cell.instanceColor, cell.renderOrder].join('/')
+    let group = buckets.get(key)
+    if (!group) {
+      group = { parts: [], used: 0, count: 0, start: -1 }
+      buckets.set(key, group)
+    }
+    if (group.start < 0 && (changed || group.parts[group.used] !== cell)) group.start = group.used
+    group.parts[group.used++] = cell
+    group.count += cell.count
+  }
+
+  function allocate(first, count) {
+    const capacity = 2 ** Math.ceil(Math.log2(Math.max(8, count)))
+    const mesh = new InstancedMesh(first.geometry, first.material, capacity)
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+    if (first.instanceColor) {
+      mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3)
+      mesh.instanceColor.setUsage(DynamicDrawUsage)
+    }
+    mesh.castShadow = first.castShadow
+    mesh.receiveShadow = first.receiveShadow
+    mesh.layers.mask = first.layers.mask
+    mesh.renderOrder = first.renderOrder
+    mesh.frustumCulled = false
+    fixTransform(mesh)
+    target.add(mesh)
+    return mesh
+  }
+
+  function flush() {
+    for (const group of buckets.values()) {
+      const { count, used, parts } = group
+      if (count && (!group.mesh || count > group.mesh.instanceMatrix.count)) {
+        group.mesh?.removeFromParent()
+        group.mesh?.dispose()
+        group.mesh = allocate(parts[0], count)
+        group.start = 0
+      }
+      const { mesh, start } = group
+      mesh.visible = count > 0
+      mesh.count = count
+      if (start >= 0) {
+        let first = 0
+        for (let i = 0; i < start; i++) first += parts[i].count
+        for (const name of mesh.instanceColor ? ['instanceMatrix', 'instanceColor'] : ['instanceMatrix']) {
+          const attr = mesh[name]
+          const size = attr.itemSize
+          let at = first * size
+          for (let i = start; i < used; i++) {
+            const part = parts[i]
+            const n = part.count * size
+            attr.array.set(part[name].array.subarray(0, n), at)
+            at += n
+          }
+          const from = attr.updateRanges.length ? 0 : first
+          attr.clearUpdateRanges()
+          attr.addUpdateRange(from * size, (count - from) * size)
+          attr.needsUpdate = true
+        }
+      }
+      parts.length = used
+      group.used = group.count = 0
+      group.start = -1
+    }
+  }
+  return { append, flush }
 }

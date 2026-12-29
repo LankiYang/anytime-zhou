@@ -1,0 +1,237 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  BoxGeometry, BufferGeometry, Color, Float32BufferAttribute, Frustum, Group, InstancedMesh,
+  InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera,
+  Sphere, Vector3,
+} from 'three'
+import { staticVisibility } from '../src/visibility.js'
+import { batchCells, terrainBatches } from '../src/staticScene.js'
+import { inside, perimeter, setback } from '../src/valley.js'
+import { framePacer } from '../src/framePacing.js'
+import { roomWatchdog } from '../src/online/raidRecovery.js'
+
+const material = new MeshBasicMaterial()
+const shape = new BoxGeometry()
+function cell(positions, colors = false) {
+  const mesh = new InstancedMesh(shape, material, positions.length)
+  positions.forEach(([x, y, z], i) => {
+    mesh.setMatrixAt(i, new Matrix4().makeTranslation(x, y, z))
+    if (colors) mesh.setColorAt(i, new Color(x, y, z))
+  })
+  mesh.computeBoundingSphere()
+  return mesh
+}
+const values = mesh => Array.from({ length: mesh.count }, (_, i) => mesh.instanceMatrix.array[16 * i + 12])
+const red = mesh => Array.from({ length: mesh.count }, (_, i) => mesh.instanceColor.array[3 * i])
+
+test('静态实例裁剪保留原始顺序、顶点颜色和当前 LOD，掉头、开镜后可恢复全部实例', () => {
+  const clip = staticVisibility()
+  const camera = new PerspectiveCamera(70, 1, 0.1, 100)
+  const mesh = cell([[1,0,-10], [2,0,10], [5,0,-10], [14,0,-10]], true)
+  const draw = expected => {
+    camera.updateMatrixWorld()
+    clip.begin(camera)
+    clip.trim(mesh)
+    assert.deepEqual(values(mesh), expected)
+    assert.deepEqual(red(mesh), expected)
+  }
+  draw([1,5])
+  const version = mesh.instanceMatrix.version
+  draw([1,5])
+  assert.equal(mesh.instanceMatrix.version, version)
+  camera.zoom = 3
+  camera.updateProjectionMatrix()
+  draw([1])
+  mesh.geometry = new BoxGeometry(9, 1, 1)
+  draw([1,5])
+  mesh.geometry = shape
+  camera.rotation.y = Math.PI
+  draw([2])
+  camera.rotation.y = 0
+  camera.position.set(7, 0, 0)
+  camera.zoom = 1
+  camera.updateProjectionMatrix()
+  draw([1,5,14])
+})
+
+test('小幅平移和旋转复用裁剪时绝不丢失进入视锥的点，缩放和传送重算', () => {
+  const clip = staticVisibility()
+  const camera = new PerspectiveCamera(82, 2.2, 0.055, 830)
+  const points = Array.from({ length: 1200 }, (_, i) => [i - 600, ((i * 151) % 320) - 160, 150 - (i * 181) % 750])
+  const mesh = cell(points)
+  for (let i = 0; i < 72; i++) {
+    camera.position.set(0.13 * i, 2, i > 42 ? 250 : 0)
+    camera.rotation.set(i * 0.0008, i * 0.002, i * 0.0009)
+    camera.zoom = i > 36 ? 2.5 : 1
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+    const view = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    clip.begin(camera)
+    clip.trim(mesh)
+    const kept = new Set(values(mesh))
+    for (const p of points) if (view.containsPoint(new Vector3(...p))) assert.ok(kept.has(p[0]))
+  }
+})
+
+test('水面、阴影和主视角共用实例时取并集，细节层不参与倒影', () => {
+  const camera = new PerspectiveCamera(46, 1, 0.1, 100)
+  camera.position.y = 5
+  camera.updateMatrixWorld()
+  const shadowCamera = camera.clone()
+  shadowCamera.rotation.y = Math.PI
+  shadowCamera.updateMatrixWorld()
+  const light = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(shadowCamera.projectionMatrix, shadowCamera.matrixWorldInverse))
+  const mesh = cell([[1,5,-12], [2,-5,-12], [3,5,12]])
+  const clip = staticVisibility()
+  mesh.castShadow = true
+  clip.begin(camera, light, 0)
+  clip.trim(mesh)
+  assert.deepEqual(values(mesh), [1,2,3])
+  mesh.layers.set(1)
+  clip.begin(camera, light, 0)
+  clip.trim(mesh)
+  assert.deepEqual(values(mesh), [1,3])
+  clip.begin(camera)
+  clip.trim(mesh)
+  assert.deepEqual(values(mesh), [1])
+})
+
+test('合并地表批次不会混用颜色、层和不同的精度，隐去再出现不会沿用旧矩阵', () => {
+  const group = new Group()
+  const batch = terrainBatches(group)
+  const a = cell([[1,0,-5],[2,0,-5]], true), b = cell([[3,0,-5]], true), c = cell([[4,0,-5]], true)
+  c.layers.set(1)
+  function submit(...parts) {
+    parts.forEach(p => batch.append(p, false))
+    batch.flush()
+    for (const m of group.children) assert.deepEqual(values(m), red(m))
+    return group.children.filter(m => m.visible).map(values)
+  }
+  assert.deepEqual(submit(a,b,c), [[1,2,3],[4]])
+  const version = group.children[0].instanceMatrix.version
+  submit(a,b,c)
+  assert.equal(group.children[0].instanceMatrix.version, version)
+  b.geometry = new BoxGeometry()
+  assert.deepEqual(submit(a,b), [[1,2],[3]])
+  b.geometry = shape
+  assert.deepEqual(submit(), [])
+  assert.deepEqual(submit(b,a), [[3,1,2]])
+  assert.deepEqual(submit(b), [[3]])
+  assert.deepEqual(submit(a), [[1,2]])
+  assert.equal(submit(cell(Array.from({length:20}, (_,i)=>[i,0,-5]), true))[0].length, 20)
+})
+
+test('同一城市批次内实例个数不变但成员变化时更新矩阵', () => {
+  const clip = staticVisibility()
+  const group = new Group()
+  const camera = new PerspectiveCamera(68, 1, 0.1, 100)
+  const obj = cell([[1,0,10],[2,0,-10]])
+  const submit = batchCells([obj],group)
+  clip.begin(camera)
+  submit(camera, null, clip)
+  assert.deepEqual(values(group.children[0]), [2])
+  camera.rotation.y = Math.PI
+  camera.updateMatrixWorld()
+  clip.begin(camera)
+  submit(camera, null, clip)
+  assert.deepEqual(values(group.children[0]), [1])
+})
+
+test('合并地形只更新可见索引段，背向再转回时顶点和三角面原序不变', () => {
+  const xyz = []
+  for (let i = 0; i < 1024; i++) {
+    const z = i % 64 < 32 ? -5 : 5
+    xyz.push(0,0,z,1,0,z,0,1,z)
+  }
+  const geom = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(xyz,3))
+  const mesh = new Mesh(geom,material)
+  const clip = staticVisibility()
+  clip.add(mesh)
+  const cam = new PerspectiveCamera(68, 1, 0.1, 100)
+  for (const angle of [0,Math.PI,0]) {
+    cam.rotation.y = angle
+    cam.updateMatrixWorld()
+    clip.begin(cam)
+    assert.equal(geom.drawRange.count, 1536)
+    const ids = geom.index.array.slice(0,1536)
+    assert.deepEqual(ids, Uint16Array.from({length:1536}, (_,i) => Math.floor(i/96)*192+i%96+(angle ? 96 : 0)))
+    assert.deepEqual(Array.from(geom.attributes.position.array), xyz)
+  }
+})
+
+test('草丛裁剪保留倾角、风动数据和原定每簇叶片数', () => {
+  const g = new InstancedBufferGeometry()
+  g.instanceCount = 2
+  g.setAttribute('patchOrigin', new InstancedBufferAttribute(new Float32Array([1,0,15,1,2,0,-15,1]),4))
+  g.setAttribute('lean', new InstancedBufferAttribute(new Float32Array([0,0,0,1,0,1,0,2]),4))
+  g.setDrawRange(0,33)
+  g.boundingSphere = new Sphere(new Vector3(),26)
+  const clip = staticVisibility()
+  const mesh = new Mesh(g,material)
+  const camera = new PerspectiveCamera(62,1,0.05,500)
+  clip.begin(camera)
+  clip.trim(mesh)
+  assert.equal(g.instanceCount,1)
+  assert.equal(g.attributes.lean.getW(0),2)
+  assert.equal(g.attributes.patchOrigin.getX(0),2)
+  assert.equal(g.drawRange.count,33)
+})
+
+test('边界分带查询与全多边形在顶点、边上、正反两侧和地图外完全一致', () => {
+  function check(x,z) {
+    let onMap = false, best = Infinity
+    for (let i = 0, j = perimeter.length - 1; i < perimeter.length; j=i++) {
+      const [a,b] = perimeter[i], [c,d] = perimeter[j]
+      if (b > z !== d > z && x < a + ((z-b)*(c-a))/(d-b)) onMap = !onMap
+      const dx = c-a, dz = d-b
+      const t = Math.max(0,Math.min(1,((x-a)*dx+(z-b)*dz)/(dx*dx+dz*dz)))
+      best = Math.min(best,(x-a-t*dx)**2+(z-b-t*dz)**2)
+    }
+    assert.equal(inside(x,z),onMap)
+    assert.equal(setback(x,z),onMap ? 0 : Math.sqrt(best))
+  }
+  perimeter.forEach(([x,z],i) => {
+    const [a,b] = perimeter[(i+1)%perimeter.length]
+    check(x,z)
+    for (const d of [0,1e-7,-1e-7]) check((x+a)/2+d,(z+b)/2+d)
+  })
+  for (let i=0;i<5000;i++) check((i*73.253)%1340-670,(i*13.41)%1340-670)
+})
+
+test('GPU 拥堵时只允许两帧排队，不等待驱动，丢失上下文后不再查询旧栅栏', () => {
+  const events = new EventTarget()
+  let status = 0, fences = 0, removed = []
+  const gate = framePacer({
+    TIMEOUT_EXPIRED: 0, SYNC_GPU_COMMANDS_COMPLETE: 1,
+    fenceSync: () => ++fences,
+    clientWaitSync: (id, flags, wait) => {
+      assert.equal(wait,0)
+      return status
+    },
+    deleteSync: id => removed.push(id),
+  }, events)
+  gate.submitted()
+  assert.equal(gate.available(), true)
+  gate.submitted()
+  assert.equal(gate.available(), false)
+  status = 1
+  assert.equal(gate.available(), true)
+  gate.submitted()
+  assert.deepEqual(removed,[1])
+  events.dispatchEvent(new Event('webglcontextlost'))
+  assert.equal(gate.available(), true)
+  assert.deepEqual(removed,[1])
+})
+
+test('主线程堵塞后先处理积压的快照，真正无响应仍在原超时窗口内重连', () => {
+  const stale = roomWatchdog()
+  assert.equal(stale(10,5), 'live')
+  assert.equal(stale(6800,5), 'wait')
+  assert.equal(stale(6817,5), 'wait')
+  assert.equal(stale(6860,6830), 'live')
+  for (let now=7000;now<=11600;now+=100) assert.equal(stale(now,6830), 'live')
+  assert.equal(stale(11700,6830), 'retry')
+  assert.equal(stale(22200,11900), 'wait')
+  assert.equal(stale(22451,11900), 'retry')
+})

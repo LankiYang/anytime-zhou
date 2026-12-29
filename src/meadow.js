@@ -90,6 +90,7 @@ export function meadow(root, flow, tufts = []) {
     cells = new Map()
   const patches = [0, 1, 2].map((t) => clump(rand, t))
   const material = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true, emissive: 0x252819 })
+  material.userData.bend = 'meadow'
   material.onBeforeCompile = (shader) => {
     shader.uniforms.wind = flow
     shader.vertexShader =

@@ -134,6 +134,7 @@ export function firForest(root,flow) {
     map:texture('fir_tree_01_twig_diff'),alphaMap:texture('fir_tree_01_twig_alpha'),
     alphaTest:.207,side:T.DoubleSide,vertexColors:true,color:0xebddc9,emissive:0x202018
   })
+  leaves.userData.bend = 'fir'
   leaves.onBeforeCompile=shader=>{
     shader.uniforms.breeze=flow
     shader.vertexShader='uniform float breeze;\n'+shader.vertexShader.replace('#include <begin_vertex>',`

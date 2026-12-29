@@ -155,17 +155,19 @@ function waterSheet(root, noise, time, reaches, tide = 0.059, footprints) {
   const lastEye = new T.Vector3(1e5, 1e5, 1e5)
   const lastRotation = new T.Quaternion()
   let last = -100
-  river.onBeforeRender = function (renderer, scene, cam) {
-    if (scene.userData.reflecting) return
-    const { x, z, y } = cam.position
-    mat.uniforms.eye.value.copy(cam.position)
-    if (scene.userData.lowQuality) {
-      // Keep waves, water depth and wake with the existing distant sky tint.
-      // Avoid rendering the whole landscape a second time near the shore.
+  // Evaluate once before building the scene buffers. The same decision
+  // controls both the reflected frustum and the nested Water render.
+  let capture = false
+  river.userData.reflectionHeight = (cam, low) => {
+    capture = river.visible && !low && needsCapture(cam)
+    if (low) {
       mat.uniforms.nearBank.value = 0
       last = -100
-      return
     }
+    return capture ? tide : undefined
+  }
+  function needsCapture(cam) {
+    const { x, z, y } = cam.position
     const bankDistance = Math.min(
       ...reaches.map(({ rows }) => {
         const pair = channelAt(rows, Math.max(rows[0][0], Math.min(z, rows.at(-1)[0])))
@@ -177,8 +179,7 @@ function waterSheet(root, noise, time, reaches, tide = 0.059, footprints) {
       }),
     )
     mat.uniforms.nearBank.value = T.MathUtils.smoothstep(100 - bankDistance, 0, 36)
-    if (
-      mat.uniforms.nearBank.value > 0 &&
+    return mat.uniforms.nearBank.value > 0 &&
       y > tide + 0.04 &&
       // Preserve live reflections close to the shore. Re-use the planar
       // capture while stationary; normal maps and wakes still animate.
@@ -186,7 +187,11 @@ function waterSheet(root, noise, time, reaches, tide = 0.059, footprints) {
         (Math.abs(time.value - last) >= (bankDistance < 30 ? 0.064 : 0.115) &&
         (lastEye.distanceToSquared(cam.position) > 0.0225 ||
          lastRotation.angleTo(cam.quaternion) > 0.021)))
-    ) {
+  }
+  river.onBeforeRender = function (renderer, scene, cam) {
+    if (scene.userData.reflecting) return
+    mat.uniforms.eye.value.copy(cam.position)
+    if (capture) {
       scene.userData.reflecting = true
       try {
         draw.call(this, renderer, scene, cam)
