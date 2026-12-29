@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { BoxGeometry, Group, InstancedMesh, Matrix4, MeshBasicMaterial, PerspectiveCamera } from 'three'
-import { deviceProfile, memoryPressure, minimalAssets } from '../src/device.js'
+import { deviceProfile, graphicsProfile, memoryPressure, minimalAssets } from '../src/device.js'
 import { HIGH_QUALITY, LOW_QUALITY, MINIMAL_QUALITY, adaptiveResolution, recoveryQuality, renderBudget } from '../src/graphics.js'
 import { batchCells } from '../src/staticScene.js'
 import { cameraPreferences, preferences, saveCamera, savePreference } from '../src/online/preferences.js'
@@ -75,8 +75,9 @@ test('graphics profile covers Android, iPad, low-memory desktop, and high-memory
   assert.equal(renderBudget(HIGH_QUALITY, 1920, 1080, 2, 8, 8192, highDesktop).samples, 4)
 })
 
-test('旧设置和非法画质回退到高画质，单枪精校和灵敏度修改保留画质，重置生效', (t) => {
+test('旧设置、非法画质和重置使用设备默认画质，单枪精校与灵敏度修改保留画质', (t) => {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const originalTier = graphicsProfile.tier
   const values = new Map()
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
@@ -87,23 +88,30 @@ test('旧设置和非法画质回退到高画质，单枪精校和灵敏度修�
     },
   })
   t.after(() => {
+    graphicsProfile.tier = originalTier
     if (old) Object.defineProperty(globalThis, 'localStorage', old)
     else delete globalThis.localStorage
   })
-  for (const quality of [undefined, 0, 20, '50', null]) {
-    values.set('spillway17.display.v1', JSON.stringify({ sens: 47, quality }))
-    assert.equal(preferences().quality, HIGH_QUALITY)
+  for (const [tier, expected] of [
+    ['low', LOW_QUALITY], ['medium', LOW_QUALITY], ['standard', HIGH_QUALITY], ['high', HIGH_QUALITY],
+  ]) {
+    graphicsProfile.tier = tier
+    for (const quality of [undefined, 0, 20, '50', null]) {
+      values.set('spillway17.display.v1', JSON.stringify({ sens: 47, quality }))
+      assert.equal(preferences().quality, expected, tier)
+    }
+    savePreference('quality', LOW_QUALITY)
+    assert.equal(preferences().sens, 47)
+    savePreference('volume', 40)
+    saveCamera(1, 'fov', 85)
+    assert.equal(cameraPreferences(1).quality, LOW_QUALITY)
+    savePreference('quality', MINIMAL_QUALITY)
+    assert.equal(savePreference('volume', 45).quality, MINIMAL_QUALITY)
+    assert.equal(cameraPreferences(1).quality, MINIMAL_QUALITY)
+    assert.equal(savePreference().quality, expected, tier)
+    assert.equal(cameraPreferences(1).fov, 85)
+    saveCamera(1)
   }
-  savePreference('quality', LOW_QUALITY)
-  assert.equal(preferences().sens, 47)
-  savePreference('volume', 40)
-  saveCamera(1, 'fov', 85)
-  assert.equal(cameraPreferences(1).quality, LOW_QUALITY)
-  savePreference('quality', MINIMAL_QUALITY)
-  assert.equal(savePreference('volume', 45).quality, MINIMAL_QUALITY)
-  assert.equal(cameraPreferences(1).quality, MINIMAL_QUALITY)
-  assert.equal(savePreference().quality, HIGH_QUALITY)
-  assert.equal(cameraPreferences(1).fov, 85)
 })
 
 test('城市合批保留图层和视锥裁剪，更新离屏投影，静止时不重复上传矩阵', () => {

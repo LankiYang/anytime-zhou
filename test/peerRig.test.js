@@ -42,8 +42,9 @@ async function rigs(t) {
   globalStub('document', { createElement: () => ({ getContext: () => context }) })
   globalStub('self', globalThis)
   globalStub('ProgressEvent', class {})
-  for (const Loader of [T.TextureLoader, HDRLoader])
-    t.mock.method(Loader.prototype, 'loadAsync', async () => new T.Texture())
+  t.mock.method(T.TextureLoader.prototype, 'loadAsync', async () => new T.Texture())
+  // Compact devices read the HDR image dimensions before uploading the sky.
+  t.mock.method(HDRLoader.prototype, 'loadAsync', async () => new T.DataTexture())
   t.mock.method(T.FileLoader.prototype, 'loadAsync', async (path) => new Uint8Array(file(path)).buffer)
   t.mock.method(GLTFLoader.prototype, 'loadAsync', async function (path) {
     if (!path.endsWith('-rig.glb')) return { scene: new T.Group() }
