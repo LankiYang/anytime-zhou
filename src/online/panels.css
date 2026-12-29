@@ -189,6 +189,29 @@
   max-width: 40em;
   overflow-wrap: anywhere;
 }
+#online-panel .rp-performance {
+  margin-top: 1em;
+  font-size: max(11px, .86em);
+  line-height: 1.75;
+  color: #c6d6dc;
+  text-wrap: pretty;
+}
+#online-panel .rp-performance b {
+  color: var(--rp-aqua);
+}
+@media (max-width: 540px) and (orientation: portrait) {
+  #online-panel[data-mode='pause'] .rp-intro {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1.8em;
+  }
+  #online-panel[data-mode='pause'] .rp-intro-text {
+    max-width: none;
+  }
+  #online-panel[data-mode='pause'] .rp-actions {
+    align-items: stretch;
+  }
+}
 #online-panel .rp-keys {
   margin-top: 1.35em;
   color: #c9dadc;

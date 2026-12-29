@@ -104,6 +104,18 @@ const inventory = () => `
   ${action('play', '返回行动 '+keyHint('Tab'), 'rp-go')}
 </footer>`
 
+function performanceNote({ frames, latency }) {
+  if (!frames) return ''
+  const { count, p95, longest, queued } = frames
+  const network = latency?.local ? '本地对局' : Number.isFinite(latency?.rtt)
+    ? '往返 ' + latency.rtt + ' ms' + (Number.isFinite(latency.jitter) ? '　波动 ' + latency.jitter + ' ms' : '')
+    : '往返测量中'
+  return `<div class="rp-performance">
+    <b>近 ${count} 帧</b>　95% ≤ ${p95} ms　最长 ${longest} ms<br>
+    显卡排队 ${queued} 次　${esc(network)}
+  </div>`
+}
+
 function welcome(mode, info) {
   const disconnected = mode === 'disconnected',
     paused = mode === 'pause'
@@ -115,6 +127,7 @@ function welcome(mode, info) {
       <div class="rp-overline">随时随地搜打撤　　<span data-rp="area"></span></div>
       <h1>${title}</h1>
       <p data-rp="message" role="status"></p>
+      ${paused ? performanceNote(info) : ''}
       ${mode === 'waiting' ? '<div class="rp-keys">'+playHints()+'</div>' : ''}
     </div>
     <div class="rp-actions" data-rp="controls">

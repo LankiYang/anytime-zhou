@@ -1,4 +1,5 @@
 import { Vector3 } from 'three'
+import { frameMeter } from '../framePacing.js'
 import { clearLine } from '../simulation/geometry.js'
 import { EXIT_SECONDS } from '../simulation/timing.js'
 
@@ -86,18 +87,13 @@ export function createSquadHUD(raid, root) {
   const markers = root.querySelector('#markers')
   const point = new Vector3()
   const views = new Map()
-  const frameRing = new Float32Array(16)
-  let ringIndex = 0,
-    ringCount = 0,
-    ringSum = 0,
-    prevFrame = 0
+  const meter = frameMeter()
   let nextSample = 0
   function accept(snapshot, reset) {
     if (reset) {
       signal.hidden = true
       nextSample = 0
-      ringIndex = ringCount = ringSum = prevFrame = 0
-      frameRing.fill(0)
+      meter.reset()
       for (const { tag } of views.values()) tag.remove()
       roster.replaceChildren()
       views.clear()
@@ -133,24 +129,16 @@ export function createSquadHUD(raid, root) {
       updateRow(views.get(mate.id), mate, snapshot.self)
     }
   }
-  function frame(now, peers, client) {
-    if (prevFrame) {
-      const dt = now - prevFrame
-      if (dt > 0 && dt < 500) {
-        ringSum += dt - frameRing[ringIndex]
-        frameRing[ringIndex] = dt
-        ringIndex = (ringIndex + 1) % frameRing.length
-        if (ringCount < frameRing.length) ringCount++
-      }
-    }
-    prevFrame = now
+  function frame(now, peers, client, present = true) {
+    meter.frame(now, present)
+    if (!present) return
     if (now >= nextSample) {
       nextSample = now + 250
-      const fps = ringCount >= 2 && ringSum > 0 ? Math.round((ringCount * 1000) / ringSum) : null
+      const fps = meter.fps()
       if (fps !== null || client?.latency) {
         signal.hidden = false
         const fpsNode = signal.firstChild
-        text(fpsNode, (fps ?? '--') + ' FPS')
+        text(fpsNode, (fps == null ? '--' : fps < 1 ? '<1' : Math.round(fps)) + ' FPS')
         const fpsLevel = fps == null ? 'ok' : fps < 20 ? 'bad' : fps < 30 ? 'warn' : 'ok'
         if (fpsNode.dataset.fpsLevel !== fpsLevel) fpsNode.dataset.fpsLevel = fpsLevel
         updateSignal(signal, client?.latency?.() ?? { rtt: NaN, jitter: 0, age: 0 })
@@ -193,5 +181,5 @@ export function createSquadHUD(raid, root) {
       previous = { x, y }
     }
   }
-  return { accept, frame }
+  return { accept, frame, pause: meter.pause, report: meter.report }
 }

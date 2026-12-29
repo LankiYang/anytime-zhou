@@ -149,7 +149,10 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
     if (seat.arena && page === 'bag') return
     const previous = state.page
     const looting = page === 'bag' || page === 'decode'
-    if (previous === 'play' && page !== 'play') field.stop(looting)
+    if (previous === 'play' && page !== 'play') {
+      squad.pause()
+      field.stop(looting)
+    }
     if ((previous === 'bag' || previous === 'decode') && !looting) field.stop()
     if (previous === 'bag' && page !== 'bag' && !snapshot?.finished && (snapshot?.search || panels.opening())) send('close')
     if (previous === 'decode' && page !== 'decode') {
@@ -185,7 +188,10 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
         raid.centerX = raid.centerZ = 0
         drawMenu(state)
       } else hud.paint()
-    } else panels.show(page, snapshot, { ...context, message })
+    } else panels.show(page, snapshot, {
+      ...context, message,
+      ...(page === 'pause' && { frames: squad.report(), latency: client?.latency?.() }),
+    })
     if (previous !== page) redraw = true
   }
   function play() {
@@ -447,6 +453,7 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
     redraw = true
   })
   document.addEventListener('visibilitychange', () => {
+    squad.pause()
     stamp = performance.now()
   })
   const graphicsLost = watchGraphics(canvas, {
@@ -491,7 +498,7 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
       if (interactive) {
         hud.paint()
         input.frame()
-        if (present) squad.frame(now, peers, client)
+        squad.frame(now, peers, client, present)
       }
       if (state.page === 'map' && now - lastMap > 130) {
         hud.drawMap(true)

@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { frameMeter } from '../src/framePacing.js'
 import assert from 'node:assert/strict'
 import { BoxGeometry, Group, InstancedMesh, Matrix4, MeshBasicMaterial, PerspectiveCamera } from 'three'
 import { deviceProfile, graphicsProfile, memoryPressure, minimalAssets } from '../src/device.js'
@@ -185,4 +186,29 @@ test('高画质忽略单帧尖峰与后台间隔，持续掉帧才降档，稳�
   scale.reset()
   play(60, 1 / 30)
   assert.deepEqual(changes.slice(-2), [0.91, 0.91])
+})
+
+test('实战帧耗时保留长卡顿与显卡等待，显式排除菜单、后台与重连时间', () => {
+  const meter = frameMeter()
+  assert.equal(meter.report(), null)
+  meter.frame(0, true)
+  meter.frame(10, false)
+  meter.frame(20, true)
+  assert.equal(meter.fps(), null)
+  meter.frame(40, true)
+  assert.equal(meter.fps(), 50)
+  meter.frame(1200, true)
+  meter.frame(1210, false)
+  meter.pause()
+  meter.frame(9000, true)
+  assert.equal(meter.fps(), 2.5)
+  assert.deepEqual(meter.report(), { count: 3, p95: 1160, longest: 1160, queued: 1 })
+  for (let i = 1; i <= 177; i++) meter.frame(9000 + 10*i, true)
+  assert.equal(meter.fps(), 100)
+  assert.deepEqual(meter.report(), { count: 180, p95: 10, longest: 1160, queued: 1 })
+  for (let i = 178; i <= 180; i++) meter.frame(9000 + 10*i, true)
+  assert.deepEqual(meter.report(), { count: 180, p95: 10, longest: 10, queued: 0 })
+  meter.reset()
+  assert.equal(meter.report(), null)
+  assert.equal(meter.fps(), null)
 })

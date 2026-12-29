@@ -25,6 +25,10 @@ const bundle = await build({
     const panel = createPanels(document.getElementById('online-panel'), {
       send(type, fields) { window.events.push({type, fields}); return ++seq },
     })
+    window.actionMenu = frame => panel.show('pause', frame, {
+      count: 1, frames: { count: 180, p95: 27, longest: 819, queued: 3 },
+      latency: { rtt: 46, jitter: 12 },
+    })
     window.present = (frame, device) => {
       applyDevice(device)
       seq = frame.received
@@ -69,6 +73,12 @@ try {
     const player = start()
     assert.equal(player.send('open', { box: 'supply' }), 'queued')
     step(1)
+    await show(player.read())
+    await page.evaluate(frame => window.actionMenu(frame), player.read())
+    assert.match(await (await visibleControl('.rp-performance')).innerText(), /近 180 帧.*27 ms.*819 ms.*显卡排队 3 次.*46 ms.*12 ms/s)
+    for (const action of ['play', 'settings', 'reconnect', 'abandon'])
+      await visibleControl('[data-room-action="' + action + '"]')
+    await shot('pause')
     await show(player.read())
     assert.ok(await page.locator('.rp-discovery').isHidden())
     step(120)
