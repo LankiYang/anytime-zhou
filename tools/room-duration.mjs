@@ -9,14 +9,19 @@ import { loadProfile } from '../src/application/profile.js'
 import { TICK_HZ, RAID_SECONDS } from '../src/simulation/timing.js'
 import { command } from '../src/simulation/protocol.js'
 import { PUBLICATION_TICKS, publicationBatch, publicationPhase } from '../server/view.js'
-import { serializeFrame } from '../src/simulation/replication.js'
+import { readDelta } from '../src/simulation/compact.js'
+import { applyWireFrame, serializeFrame } from '../src/simulation/replication.js'
+const legacy = process.argv.includes('--legacy')
+const verify = process.argv.includes('--verify')
 const world = spillwayWorld()
 const id = 'duration'
 const room = createRoom({ id, world, seed: 40 })
 const actors = planSpawns(world, 48, { spread: true }).map(({ entry, spawn }, i) => {
   const profile = loadProfile().profile
   const peer = room.admit('agent-' + i, profile, entry, spawn)
-  return { profile, peer, previous: peer.read(), seq: 0, phase: publicationPhase(i, 48) }
+  const previous = peer.read()
+  return { profile, peer, previous, seq: 0, phase: publicationPhase(i, 48), channel: legacy ? 0 : i + 1,
+    decoded: verify ? JSON.parse(JSON.stringify(previous)) : null }
 })
 const total = TICK_HZ * RAID_SECONDS,
   times = new Float64Array(total)
@@ -41,7 +46,13 @@ for (let i = 0; i < total; i++) {
   for (const a of actors) {
     if (room.tick % PUBLICATION_TICKS !== a.phase && room.tick !== total) continue
     const current = a.peer.read(batch)
-    const packet = serializeFrame(a.previous, current, batch.edits, true)
+    const packet = serializeFrame(a.previous, current, batch.edits, true, a.channel)
+    if (verify) {
+      const msg = typeof packet.data === 'string' ? JSON.parse(packet.data)
+        : readDelta(a.decoded, packet.data, a.channel)
+      a.decoded = applyWireFrame(a.decoded, msg)
+      assert.deepEqual(a.decoded, JSON.parse(JSON.stringify(current)))
+    }
     bytes += Buffer.byteLength(packet.data)
     frames++
     a.previous = current
@@ -61,6 +72,8 @@ times.sort()
 const percentile = (n) => +times[Math.ceil(n * total) - 1].toFixed(3)
 console.log(
   JSON.stringify({
+    wire: legacy ? 'actorMask' : 'compact',
+    verified: verify,
     players: actors.length,
     simulatedSeconds: RAID_SECONDS,
     wallSeconds: +seconds.toFixed(2),
@@ -69,9 +82,11 @@ console.log(
     frames,
     bytes,
     settled: actors.length,
-    p95Ms: percentile(0.95),
-    p99Ms: percentile(0.99),
-    maxMs: percentile(1),
-    overBudget: times.filter((t) => t > 1000 / TICK_HZ).length,
+    ...(!verify && {
+      p95Ms: percentile(0.95),
+      p99Ms: percentile(0.99),
+      maxMs: percentile(1),
+      overBudget: times.filter((t) => t > 1000 / TICK_HZ).length,
+    }),
   }),
 )
