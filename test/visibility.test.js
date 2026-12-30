@@ -10,7 +10,7 @@ import { batchCells, terrainBatches } from '../src/staticScene.js'
 import { inside, perimeter, setback } from '../src/valley.js'
 import { createField } from '../src/online/field.js'
 import { framePacer } from '../src/framePacing.js'
-import { roomWatchdog } from '../src/online/raidRecovery.js'
+import { roomWatchdog, yieldRoomTasks } from '../src/online/raidRecovery.js'
 
 const material = new MeshBasicMaterial()
 const shape = new BoxGeometry()
@@ -439,4 +439,51 @@ test('城市距离边界变更时能缩短尾端、更换等长组、全部隐�
   clip.begin(camera)
   check(4, [2,3])
   check(5, [1,2,3])
+})
+
+test('卡顿跨过超时线前给积压快照处理机会，不等到错误重连才发现', () => {
+  const state = roomWatchdog()
+  assert.equal(state(100, 95), 'live')
+  // The game can be just short of the deadline when the first long
+  // frame completes. The next frame would appear to be responsive.
+  assert.equal(state(4700, 95), 'wait')
+  assert.equal(state(4850, 95), 'wait')
+  assert.equal(state(4920, 4900), 'live')
+  // A long frame alone, with fresh network data, needs no special delay.
+  assert.equal(state(6200, 6180), 'live')
+  assert.equal(state(6801, 6180), 'wait')
+  assert.equal(state(7057, 6180), 'live')
+  assert.equal(state(8200, 6180), 'live')
+  assert.equal(state(11000, 6180), 'retry')
+})
+
+test('显卡阻塞后下一帧仍可抢在网络任务之前，积压回包不会关闭背包或重建连接', () => {
+  for (const arrival of [1, 2, 6, null]) {
+    const state = roomWatchdog()
+    let received = 392039, now = 399167
+    let done = 0, turns = 0
+    const queue = []
+    assert.equal(state(received, received), 'live')
+    assert.equal(state(now, received), 'wait')
+    yieldRoomTasks(
+      () => received > 392039,
+      () => {
+        done++
+        assert.equal(state(now, received), arrival ? 'live' : 'retry')
+      },
+      (f, delay) => queue.push({ f, delay }),
+    )
+    assert.equal(done, 0)
+    while (queue.length) {
+      const { f, delay } = queue.shift()
+      assert.ok(++turns <= 8)
+      // The first callback was itself blocked for longer than the full
+      // grace period. The real packet can still arrive on the next turn.
+      now += turns === 1 ? 478 : delay
+      if (turns === arrival) received = now
+      f()
+    }
+    assert.equal(done, 1)
+    assert.equal(turns, arrival ?? 8)
+  }
 })

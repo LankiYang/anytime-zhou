@@ -1,5 +1,5 @@
 import { framePacer } from '../framePacing.js'
-import { interruptLoot, watchGraphics, roomWatchdog } from './raidRecovery.js'
+import { interruptLoot, watchGraphics, roomWatchdog, yieldRoomTasks } from './raidRecovery.js'
 import { graphicsRetry } from '../device.js'
 import { MINIMAL_QUALITY, recoveryQuality } from '../graphics.js'
 import { record, observeMatch } from './behavior.js'
@@ -63,7 +63,7 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
   await new Promise((resolve) => setTimeout(resolve, 20))
   const render = engine(canvas, graphicsRetry ? recoveryQuality(profile.settings.quality) : profile.settings.quality)
   const pacer = framePacer(render.renderer.getContext(), canvas)
-  const roomStatus = roomWatchdog()
+  let roomStatus = roomWatchdog()
   async function step(label) {
     if (!mobile()) return
     loading.querySelector('small').textContent = label
@@ -461,6 +461,9 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
     redraw = true
   })
   document.addEventListener('visibilitychange', () => {
+    // A hidden tab can suspend the recovery timer as well as RAF.
+    // Give queued snapshots a fresh chance on the first visible frame.
+    roomStatus = roomWatchdog()
     squad.pause()
     stamp = performance.now()
   })
@@ -482,9 +485,13 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
   function frame(now) {
     if (!guest && ready && client && !snapshot.finished) {
       const status = roomStatus(performance.now(), latest)
-      // Let pending WebSocket events run before queuing another expensive
-      // draw after a tab resume, shader compilation or context restoration.
-      if (status === 'wait') return requestAnimationFrame(frame)
+      if (status === 'wait') {
+        const stale = latest
+        return yieldRoomTasks(
+          () => latest !== stale || !ready || !client || document.hidden,
+          () => requestAnimationFrame(frame),
+        )
+      }
       if (status === 'retry') join(true)
     }
     const live = ready && snapshot && !snapshot.finished
