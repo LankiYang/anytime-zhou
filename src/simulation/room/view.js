@@ -98,6 +98,21 @@ function publicContainer(c) {
   return entry
 }
 
+// Public fields of static crates are scalar and usually unchanged. Share
+// frozen rows across synchronous publication batches only. Plain reads keep
+// independent objects, and moving loot still takes the normal path.
+const staticRows = new WeakMap()
+function publishedContainer(c) {
+  if (c.dynamic || c.loose) return publicContainer(c)
+  let row = staticRows.get(c)
+  if (!row || row.id !== c.id || row.opened !== c.opened || row.revision !== (c.revision ?? 0) ||
+      row.empty !== !c.contents?.length || row.shipment !== !!c.shipment) {
+    row = Object.freeze(publicContainer(c))
+    staticRows.set(c, row)
+  }
+  return row
+}
+
 function publicDispatch(manifest) {
   if (!manifest) return null
   const { road, x, z, site, name, destination, premium } = manifest
@@ -234,7 +249,7 @@ export function snapshot(seat, room, batch) {
     .map((other) => project(batch?.actors, other, publicActor, room.tick))
   const containers = room.crates
     .around(p, room.radius)
-    .map((box) => project(batch?.containers, box, publicContainer))
+    .map((box) => batch ? project(batch.containers, box, publishedContainer) : publicContainer(box))
   return {
     ...base,
     finished: false,

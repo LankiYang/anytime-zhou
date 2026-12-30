@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { snapshot } from '../server/view.js'
+import { publicationBatch, snapshot } from '../server/view.js'
 import { encodeFrame, decodeFrame, serializeFrame } from '../src/simulation/replication.js'
 
 const wire = (v) => JSON.parse(JSON.stringify(v))
-function state(tick = 1) {
+function state(tick = 1, crates, batch) {
   const p = {
     id: 'me',
     characterId: 'falcon',
@@ -31,7 +31,7 @@ function state(tick = 1) {
     tick,
     radius: 120,
     actors: { around: () => [p, ...Array.from({ length: 47 }, (_, i) => ({ ...p, id: 'player-' + i }))] },
-    crates: {
+    crates: crates ?? {
       around: () => Array.from({ length: 128 }, (_, i) => ({ id: 'box-' + i, opened: false, revision: 0 })),
     },
   }
@@ -47,6 +47,7 @@ function state(tick = 1) {
       inventory: 0,
     },
     room,
+    batch,
   )
 }
 
@@ -95,6 +96,39 @@ test('48 人场景静止帧只发变化时间，不重复容器、周边角色�
   assert.deepEqual(delta.self, { remaining: 1197 })
   for (const key of ['players', 'containers', 'receipts', 'search']) assert.ok(!(key in delta))
   assert.ok(JSON.stringify(delta).length < JSON.stringify(b).length / 20)
+})
+
+test('广播可复用未变箱子的只读公开字段，开箱与货物变化不污染之前的快照', () => {
+  const box = { id: 'supply', contents: ['hidden'], opened: false }
+  const crates = { around: () => [box] }
+  const read = tick => state(tick, crates, publicationBatch())
+  const first = read(1)
+  const row = first.containers[0]
+  assert.deepEqual(row, { id: 'supply', opened: false, revision: 0, empty: false, shipment: false })
+  assert.ok(Object.isFrozen(row))
+  assert.equal(read(2).containers[0], row)
+  assert.notEqual(state(2, crates).containers[0], row)
+  const unrelated = { around: () => [{ ...box }] }
+  assert.notEqual(state(2, unrelated, publicationBatch()).containers[0], row)
+  let prev = first
+  for (const changes of [{ opened: true }, { revision: 1 }, { contents: [] }, { shipment: true }]) {
+    Object.assign(box, changes)
+    const next = read(prev.tick + 1)
+    assert.notEqual(next.containers[0], prev.containers[0])
+    assert.deepEqual(next.containers, state(next.tick, crates).containers)
+    assert.equal(roundtrip(prev, next).containers.patch.length, 1)
+    prev = next
+  }
+  assert.equal(row.empty, false)
+  assert.equal(row.opened, false)
+  assert.equal(row.revision, 0)
+  assert.equal(row.shipment, false)
+  Object.assign(box, { loose: true, dynamic: true, name: 'ground', x: 1, z: 2, base: 0 })
+  const ground = read(7)
+  box.x = 12
+  assert.equal(ground.containers[0].x, 1)
+  assert.equal(read(8).containers[0].x, 12)
+  assert.equal(read(8).containers[0].loose, true)
 })
 
 test('进出范围、重排和单行状态更新后按服务端顺序还原，不重复下发未变行', () => {

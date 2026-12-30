@@ -173,6 +173,38 @@ test('负坐标、跨区移动和删除后的范围查询与逐个测距结果�
     )
 })
 
+test('小范围和全图查询都遵循入场顺序，反复跨格不换位，退场再来排最后', () => {
+  const grid = new SpatialGrid(8)
+  const active = new Set()
+  const rows = Array.from({ length: 96 }, (_, id) => ({ id, x: (id % 12) * 8 - 41, z: (id % 8) * 16 - 64 }))
+  for (const p of rows) {
+    grid.update(p)
+    active.add(p)
+  }
+  for (let i = 0; i < 384; i++) {
+    const p = rows[(i * 31) % rows.length]
+    if (i % 11 === 0) {
+      assert.equal(grid.remove(p), true)
+      assert.equal(grid.remove(p), false)
+      active.delete(p)
+      assert.deepEqual(grid.around(p, 1e20), [...active])
+    }
+    p.x = i % 4 === 1 ? 0 : (i * 37) % 113 - 56
+    p.z = i % 4 === 1 ? 0 : (i * 13) % 101 - 50
+    active.add(p)
+    grid.update(p)
+    grid.update(p)
+    for (const radius of [0, 8, 17, 120]) {
+      const expected = [...active].filter(q => (p.x - q.x) ** 2 + (p.z - q.z) ** 2 <= radius ** 2)
+      assert.deepEqual(grid.around(p, radius), expected)
+    }
+  }
+  for (const p of active) grid.remove(p)
+  assert.deepEqual(grid.around(rows[0], 0), [])
+  assert.throws(() => grid.update({ x: NaN, z: 0 }), RangeError)
+  assert.throws(() => grid.around(rows[0], -1), RangeError)
+})
+
 test('近处交互和远距离观察都核对楼层及遮挡，过期版本不会误取最后一格', () => {
   const p = { x: 0, z: 0, y: 0, height: 1.69 }
   const box = { x: 2, z: 0, base: 0 }

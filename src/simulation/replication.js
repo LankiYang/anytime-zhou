@@ -75,6 +75,7 @@ function changes(before, after, cache, compact) {
     patch = []
   const edit = {}
   function compare(prev, row) {
+    if (prev === row) return
     if (!prev) {
       set.push(row)
       return
