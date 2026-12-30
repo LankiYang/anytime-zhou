@@ -3,6 +3,7 @@
 import { openWeb } from '../server/web.js'
 import { openWorker } from '../server/worker.js'
 import { connectRoom } from '../src/adapters/roomClient.js'
+import { COMPACT_WIRE } from '../src/simulation/compact.js'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 
+const fast = !process.argv.includes('--legacy')
 const origin = 'http://127.0.0.1:15649'
 const dataDir = mkdtempSync(join(tmpdir(), 'arena-soak-'))
 const nodeToken = randomUUID()
@@ -39,7 +41,8 @@ async function connect(i, matchId, remote) {
   const seat = await call(i, 'seat', { matchId })
   assert.equal(!!seat.wsUrl, remote)
   sockets[i] = await connectRoom(seat.wsUrl || master.origin.replace('http:', 'ws:') + '/play/' + matchId,
-    seat.ticket, { Socket, protocols: ['spillway', remote ? 'seat.' + seat.wsToken : 'toy.' + players[i].bearer] })
+    seat.ticket, { Socket, fast, protocols: ['spillway', remote ? 'seat.' + seat.wsToken : 'toy.' + players[i].bearer] })
+  assert.equal(sockets[i].hello.wire, fast ? COMPACT_WIRE : undefined)
 }
 async function waitFor(check, timeout = 5000) {
   const start = Date.now()
@@ -65,7 +68,7 @@ try {
   for (const i of [0, 1]) await call(i, 'ready', { stamp: room.stamp, ready: true, multiNode: true })
   const match = (await call(0, 'start', { stamp: room.stamp })).room.matchId
   for (const i of [0, 1]) await connect(i, match, true)
-  console.log('queue cancel, invitation, ready, worker WS OK')
+  console.log('queue cancel, invitation, ready, worker WS OK', fast ? 'compact' : 'actorMask')
   let round = 0, route, rejoined = false, ended = 0
   const start = Date.now()
   while (Date.now() - start < 135000) {
