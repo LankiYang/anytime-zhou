@@ -6,6 +6,8 @@ import { spillwayWorld } from '../../server/map.js'
 import { createRoom } from '../../server/room.js'
 import { loadProfile } from '../../src/application/profile.js'
 import { guideExtraction, guideFirstSearch } from '../../src/online/raidGuide.js'
+import { lootChoices } from '../../src/online/lootChoices.js'
+import { buyQuote } from '../../src/exchange.js'
 import { command } from '../../src/simulation/protocol.js'
 import { SpatialGrid } from '../../src/simulation/spatial.js'
 import { distance } from '../../src/simulation/geometry.js'
@@ -15,10 +17,12 @@ import { transit } from '../../src/transit.js'
 const world = spillwayWorld()
 const nav = transit(world.solids)
 const patrols = process.argv.includes('--patrols')
-const seed = Number(process.argv.slice(2).find(s => s !== '--patrols') ?? 61214)
+const compare = process.argv.includes('--first-choice')
+const seed = Number(process.argv.slice(2).find(s => !['--first-choice', '--patrols'].includes(s)) ?? 61214)
+assert.ok(Number.isSafeInteger(seed))
 const seconds = ticks => +(ticks / TICK_HZ).toFixed(2)
 
-function opening(entry) {
+function opening(entry, leave = false) {
   const id = 'opening-' + entry
   const spawn = world.map.entries[entry]
   const room = createRoom({ id, world, seed, patrols })
@@ -32,6 +36,7 @@ function opening(entry) {
   const raid = { profile, nav, crates, world, caseIndex }
   const eliminated = Symbol('eliminated')
   const visited = new Set()
+  let choice
   let seq = 0, frame, first, complete, firstShot, firstHit, exit
   function advance(n) {
     for (let i = 0; i < n; i++) room.step()
@@ -89,17 +94,38 @@ function opening(entry) {
       const { items, revision, total } = frame.search
       assert.equal(items.length, total)
       send('gather', { box, count: total, revision, inventory: raid.p.inventory })
+      if (compare && !choice) {
+        // Follow just the first offer visible in the UI. Do not assume a
+        // player manually rearranges small goods to fill the whole safe.
+        const offer = frame.search?.id === box && !frame.search.total &&
+          lootChoices(raid.p).find(row => row.type === 'secure')
+        choice = { at: seconds(room.tick), offered: offer?.value || 0, cost: offer?.cost || 0 }
+        if (offer) {
+          const before = raid.p.haul.cash
+          send('secure', { inventory: offer.inventory, index: offer.index })
+          assert.equal(raid.p.haul.safe, choice.offered)
+          assert.equal(before - raid.p.haul.cash, choice.cost)
+        }
+        if (leave) {
+          send('abandon')
+          assert.equal(frame.result.reason, 'abandoned')
+          assert.equal(frame.result.value, choice.offered)
+          assert.equal(profile.credits, start)
+          assert.equal(profile.mission, 0)
+          return
+        }
+      }
       send('close')
     }
     complete = seconds(room.tick)
     exit = guideExtraction(raid)
     assert.ok(exit, spawn.name + ' missing return pin')
     walk(exit)
-    const { exposed, cash } = raid.p.haul
+    const { exposed, safe, cash } = raid.p.haul
     advance(EXIT_SECONDS * TICK_HZ + 2)
     assert.ok(frame.finished && frame.result.win, spawn.name + ' did not extract at ' + exit.id)
     assert.equal(frame.result.departed, exit.id)
-    assert.equal(frame.result.value, exposed)
+    assert.equal(frame.result.value, exposed + safe)
     assert.equal(profile.credits - start, cash)
     assert.equal(profile.mission, 1)
   }
@@ -109,13 +135,22 @@ function opening(entry) {
     if (e !== eliminated) throw e
     assert.equal(profile.credits, start)
     assert.equal(profile.mission, 0)
-    assert.equal(frame.result.value, 0)
+    assert.equal(frame.result.value, choice?.offered ?? 0)
   }
   assert.equal(profile.runs, 1)
   assert.equal(profile.pending, undefined)
   return { entry: spawn.name, exit: exit?.id, cases: visited.size, first, complete, seconds: frame.result.seconds,
     goods: frame.result.value, cash: profile.credits - start, commands: seq,
-    ...(patrols && { firstShot, firstHit, reason: frame.result.reason, net: frame.result.netValue }) }
+    ...(patrols && { firstShot, firstHit }),
+    ...((patrols || compare) && { reason: frame.result.reason, net: frame.result.netValue }),
+    ...(compare && { choice, replacement: frame.result.win ? 0 : buyQuote(profile, 'modweapon1').cost }) }
 }
-const runs = world.map.entries.map((_, i) => opening(i))
-console.log(JSON.stringify({ seed, ...(patrols && { patrols }), runs }, null, 2))
+const runs = world.map.entries.map((_, i) => {
+  const onward = opening(i)
+  if (!compare) return onward
+  const leave = opening(i, true)
+  assert.deepEqual(onward.choice, leave.choice)
+  assert.equal(onward.first, leave.first)
+  return { onward, leave }
+})
+console.log(JSON.stringify({ seed, ...(patrols && { patrols }), ...(compare && { compare }), runs }, null, 2))

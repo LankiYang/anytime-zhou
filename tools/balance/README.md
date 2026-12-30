@@ -8,6 +8,7 @@ node tools/balance/routes.mjs
 node tools/balance/routes.mjs --safes
 node tools/balance/opening.mjs
 node tools/balance/opening.mjs 61214 --patrols
+node tools/balance/opening.mjs 61214 --patrols --first-choice
 node --test test/balanceAudit.test.js test/raidProtection.test.js
 ```
 
@@ -35,6 +36,7 @@ console.table(matrix(fight).map(row => row.map(cell => cell.count)))
 - `afterProtection` 用同一批样本重算保护后回本所需的撤离率，计算式为（重置装备价 + 弹盒价 − 平均保住的货值）÷（重置装备价 + 平均物资估值 + 分装后平均带出奖 − 平均保住的货值）。如果分子已经小于 0，显示为 0。这里假定每次都先搜到这一步再遇险，没有计入半途被击败的概率，不能据此预测整局盈亏。
 - `breakEven` 估算在不同投入下，重复走同一条路线需要多少撤离率才能收支平衡。每局消耗一盒二级弹，成功时将搜到的物资按回收价卖出，失利时重新购入一把裸 M4A1 和同档头盔、防弹衣。用初期系统报价，忽略安全箱、其他奖金、维修、其他耗材和价格波动，假定掉落与撤离成功率独立。计算式为（重置装备价 + 弹盒价）÷（重置装备价 + 平均物资估值 + 平均带出奖）。这是压力测试，不代表玩家的真实胜率或收益。
 - `opening.mjs --patrols` 在相同路线开启区域守卫，角色只步行、搜箱、撤离。首次观测到的守卫枪声为 `firstShot`，首次非跌落受伤为 `firstHit`。它只读房间公开的同步状态，不读取守卫内部目标。自动行走不会开火、治疗、避险，也不模拟客户端受击关背包。角色遭淘汰时检查余额、任务和结算次数。这个对照用来发现引导让玩家过早暴露的问题。
+- `--first-choice` 在同一个种子、每个入口各跑两次。两局都在首箱收空后只点一次界面推荐的「放入安全箱」，没有建议则不收保底。核对两局到达时间、推荐金额和撤离奖金变化一致。`leave` 立刻放弃，`onward` 接着按提示完成首份合约并撤离。每份战报的 `net` 按基础价估算。若要比较按当期报价配回同一把裸枪后还剩多少，另算 `goods + cash - replacement`，成功撤离仍有原枪时 `replacement` 为 0。两种算法都不包含排队、地图加载和局外交易时间。每次都从新档开始，不可把首单合约当成每局固定收入。
 - `opening.mjs` 使用完整地图、服务器碰撞数据和真实房间指令，从各入口步行、逐箱搜索至满足首份合约，再按建议路线撤离核账。默认种子为 61214，可传入其他整数。记录首次到箱时间、合约达标时间、离场时间和到账金额。无巡逻、交火、网络等待、奔跑与真实玩家停顿，耗时只代表这一套脚本的路线。
 
 防护参数见 [raidBalance.js](../../src/content/raidBalance.js)，分区伤害和耐久结算见 [protection.js](../../src/simulation/protection.js)。逐发比较覆盖混合命中、残甲、不同弹级和射程，单独断言临时护甲与实物耐久的守恒关系。
