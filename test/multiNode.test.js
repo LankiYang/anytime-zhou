@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import net from 'node:net'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,14 +15,6 @@ import { spillwayWorld } from '../server/map.js'
 import { connectRoom } from '../src/adapters/roomClient.js'
 
 const world = spillwayWorld()
-
-async function freePort() {
-  const server = net.createServer()
-  await once(server.listen(0, '127.0.0.1'), 'listening')
-  const port = server.address().port
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
 
 async function until(check, label = '等待多节点同步超时', timeoutMs = 8000) {
   const end = Date.now() + timeoutMs
@@ -78,30 +69,75 @@ async function makeMaster(t, { workerSpec, nodeToken, maxMatches = 2, maxPlayers
   return { master, call, register }
 }
 
-test('多节点：新客户端调度至 Worker 并完成 WS 对战/校验/结算，旧客户端仍留主服本地', async (t) => {
+// The master needs the worker URL and the worker needs a callback URL.
+// Bind the callback relay first, then the worker, then the master. All three
+// keep their OS-assigned ports. Probing a free port and releasing it before
+// creating the worker allowed the master or another test to take that port.
+// Game WebSockets and master -> worker requests still go directly to the worker.
+async function cluster(t, nodeId, options = {}, intercept) {
   const nodeToken = randomBytes(24).toString('base64url')
-  const workerPort = await freePort()
-  const workerSpec = {
-    id: 'wenzhou',
-    publicWs: `ws://127.0.0.1:${workerPort}`,
-    internalUrl: `http://127.0.0.1:${workerPort}/internal`,
-    maxMatches: 2,
-    maxPlayers: 24,
-  }
-  const { master, call, register } = await makeMaster(t, { workerSpec, nodeToken })
+  const limits = { maxMatches: 2, maxPlayers: 24 }
+  let origin
+  const relay = http.createServer(async (req, res) => {
+    if (!origin || req.method !== 'POST' || req.url !== '/internal/match-event') {
+      res.writeHead(404).end()
+      return
+    }
+    try {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const body = Buffer.concat(chunks)
+      const reply = intercept && await intercept(JSON.parse(body.toString('utf8')))
+      if (reply) {
+        res.writeHead(reply[0], { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify(reply[1]))
+        return
+      }
+      const upstream = await fetch(origin + req.url, {
+        method: req.method,
+        headers: {
+          Authorization: req.headers.authorization || '',
+          'Content-Type': req.headers['content-type'] || 'application/json',
+        },
+        body,
+      })
+      res.writeHead(upstream.status, { 'Content-Type': 'application/json' })
+      res.end(await upstream.text())
+    } catch (error) {
+      res.destroy(error)
+    }
+  })
+  await once(relay.listen(0, '127.0.0.1'), 'listening')
+  t.after(() => new Promise((resolve) => relay.close(resolve)))
   const worker = await openWorker({
     host: '127.0.0.1',
-    port: workerPort,
-    nodeId: 'wenzhou',
+    port: 0,
+    nodeId,
     world,
     nodeToken,
-    masterUrl: master.origin,
+    masterUrl: 'http://127.0.0.1:' + relay.address().port,
     allowedOrigins: ['https://www.bilibilitoy.com'],
-    maxMatches: 2,
-    maxPlayers: 24,
+    ...limits,
   })
   t.after(() => worker.close())
-  await master.workers.refresh()
+  const fixture = await makeMaster(t, {
+    ...options,
+    nodeToken,
+    workerSpec: {
+      id: nodeId,
+      publicWs: 'ws://127.0.0.1:' + worker.port,
+      internalUrl: worker.origin + '/internal',
+      ...limits,
+    },
+  })
+  origin = fixture.master.origin
+  await fixture.master.workers.refresh()
+  return { ...fixture, worker }
+}
+
+test('多节点：新客户端调度至 Worker 并完成 WS 对战/校验/结算，旧客户端仍留主服本地', async (t) => {
+  const { master, call, register, worker } = await cluster(t, 'wenzhou')
+  const workerPort = worker.port
   assert.equal(master.workers.list()[0].healthy, true)
 
   // Match #1 (tie-breaker prefers local master)
@@ -358,73 +394,21 @@ test('多节点：Worker 失联或重启丢失对局时主服自动释放租约�
 })
 
 test('多节点：已开局但 deploy 延迟窗口内退场不会误删重连令牌或破坏整局 deploy 持久化', async (t) => {
-  const nodeToken = randomBytes(24).toString('base64url')
-  const workerPort = await freePort()
-  const workerSpec = {
-    id: 'wenzhou-race',
-    publicWs: `ws://127.0.0.1:${workerPort}`,
-    internalUrl: `http://127.0.0.1:${workerPort}/internal`,
-    maxMatches: 2,
-    maxPlayers: 24,
-  }
-  const { master, call, register } = await makeMaster(t, { workerSpec, nodeToken, readyWaitMs: 60000 })
-
-  // Proxy master /internal/match-event so we can hold started/deploy in flight
   let holdDeploy = true
   const heldEvents = []
   let failDeployOnce = true
   const seenTypes = []
-  const proxy = http.createServer((req, res) => {
-    const chunks = []
-    req.on('data', (c) => chunks.push(c))
-    req.on('end', async () => {
-      const raw = Buffer.concat(chunks)
-      let parsed = null
-      try { parsed = JSON.parse(raw.toString('utf8')) } catch {}
-      if (parsed?.type) seenTypes.push(parsed.type)
-      if (parsed?.type === 'started' && holdDeploy) {
-        res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end('{"ok":true}')
-        return
+  const { call, register } = await cluster(t, 'wenzhou-race', { readyWaitMs: 60000 }, async ({ type }) => {
+    seenTypes.push(type)
+    if (type === 'started' && holdDeploy) return [200, { ok: true }]
+    if (type === 'deploy' && holdDeploy) {
+      if (failDeployOnce) {
+        failDeployOnce = false
+        return [503, { error: 'transient' }]
       }
-      if (parsed?.type === 'deploy' && holdDeploy) {
-        if (failDeployOnce) {
-          failDeployOnce = false
-          res.writeHead(503, { 'Content-Type': 'application/json' })
-          res.end('{"error":"transient"}')
-          return
-        }
-        await new Promise((resolve) => heldEvents.push(resolve))
-      }
-      const upstream = await fetch(master.origin + req.url, {
-        method: req.method,
-        headers: {
-          Authorization: req.headers.authorization || '',
-          'Content-Type': req.headers['content-type'] || 'application/json',
-        },
-        body: raw,
-      })
-      res.writeHead(upstream.status, { 'Content-Type': 'application/json' })
-      res.end(await upstream.text())
-    })
+      await new Promise((resolve) => heldEvents.push(resolve))
+    }
   })
-  await once(proxy.listen(0, '127.0.0.1'), 'listening')
-  t.after(() => new Promise((resolve) => proxy.close(resolve)))
-  const proxyOrigin = `http://127.0.0.1:${proxy.address().port}`
-
-  const worker = await openWorker({
-    host: '127.0.0.1',
-    port: workerPort,
-    nodeId: 'wenzhou-race',
-    world,
-    nodeToken,
-    masterUrl: proxyOrigin,
-    allowedOrigins: ['https://www.bilibilitoy.com'],
-    maxMatches: 2,
-    maxPlayers: 24,
-  })
-  t.after(() => worker.close())
-  await master.workers.refresh()
 
   // Occupy local 1/2 so the 2-player raid schedules on worker
   const filler = await register('主服占位', true)
@@ -509,58 +493,9 @@ test('多节点：已开局但 deploy 延迟窗口内退场不会误删重连令
 })
 
 test('多节点：connected 回调丢失时，候场超时只剔除真正未连入者，不误踢已连入玩家', async (t) => {
-  const nodeToken = randomBytes(24).toString('base64url')
-  const workerPort = await freePort()
-  const workerSpec = {
-    id: 'wenzhou-drop-conn',
-    publicWs: `ws://127.0.0.1:${workerPort}`,
-    internalUrl: `http://127.0.0.1:${workerPort}/internal`,
-    maxMatches: 2,
-    maxPlayers: 24,
-  }
-  const { master, call, register } = await makeMaster(t, { workerSpec, nodeToken, loadMs: 350, readyWaitMs: 350 })
-
-  // Drop every 'connected' callback to master so master thinks connected() === 0
-  const proxy = http.createServer((req, res) => {
-    const chunks = []
-    req.on('data', (c) => chunks.push(c))
-    req.on('end', async () => {
-      const raw = Buffer.concat(chunks)
-      let parsed = null
-      try { parsed = JSON.parse(raw.toString('utf8')) } catch {}
-      if (parsed?.type === 'connected') {
-        res.writeHead(503, { 'Content-Type': 'application/json' })
-        res.end('{"error":"dropped"}')
-        return
-      }
-      const upstream = await fetch(master.origin + req.url, {
-        method: req.method,
-        headers: {
-          Authorization: req.headers.authorization || '',
-          'Content-Type': req.headers['content-type'] || 'application/json',
-        },
-        body: raw,
-      })
-      res.writeHead(upstream.status, { 'Content-Type': 'application/json' })
-      res.end(await upstream.text())
-    })
+  const { call, register } = await cluster(t, 'wenzhou-drop-conn', { loadMs: 350, readyWaitMs: 350 }, ({ type }) => {
+    if (type === 'connected') return [503, { error: 'dropped' }]
   })
-  await once(proxy.listen(0, '127.0.0.1'), 'listening')
-  t.after(() => new Promise((resolve) => proxy.close(resolve)))
-
-  const worker = await openWorker({
-    host: '127.0.0.1',
-    port: workerPort,
-    nodeId: 'wenzhou-drop-conn',
-    world,
-    nodeToken,
-    masterUrl: `http://127.0.0.1:${proxy.address().port}`,
-    allowedOrigins: ['https://www.bilibilitoy.com'],
-    maxMatches: 2,
-    maxPlayers: 24,
-  })
-  t.after(() => worker.close())
-  await master.workers.refresh()
 
   const filler = await register('主服占位2', true)
   const fillerCreated = await call(filler, 'create', {
