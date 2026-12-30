@@ -11,8 +11,15 @@ function distribution(values) {
   return { samples: values.length, p50: percentile(.5), p90: percentile(.9) }
 }
 
+function since(entry, step) {
+  return step?.page === entry.page && step.seq > entry.seq && step.elapsed >= entry.elapsed
+    ? step.elapsed - entry.elapsed : null
+}
+
 function raidLoop(rounds) {
   const searches = [], shots = [], first = new Map()
+  const repeat = new Set(), quick = new Set()
+  const earlyAbandon = { withinMs: 30000, timedAbandons: 0, searchedNoFire: 0 }
   const report = { entries: 0, searched: 0, fired: 0, both: 0, finished: 0, extracted: 0, bothAndExtracted: 0,
     abandoned: 0, firstResults: { extracted: { players: 0, returned: 0 }, unsuccessful: { players: 0, returned: 0 } } }
   for (const r of rounds) {
@@ -26,10 +33,23 @@ function raidLoop(rounds) {
       report.extracted++
       if (r.searched && r.fired) report.bothAndExtracted++
     }
-    if (r.finish?.reason === 'abandoned') report.abandoned++
-    for (const [step, times] of [[r.searched, searches], [r.fired, shots]]) {
-      if (step?.page === r.entry.page && step.seq > r.entry.seq && step.elapsed >= r.entry.elapsed)
-        times.push(step.elapsed - r.entry.elapsed)
+    const search = since(r.entry, r.searched), fire = since(r.entry, r.fired)
+    if (search !== null) searches.push(search)
+    if (fire !== null) shots.push(fire)
+    if (r.finish?.reason === 'abandoned') {
+      report.abandoned++
+      const duration = since(r.entry, r.finish)
+      if (duration !== null) {
+        earlyAbandon.timedAbandons++
+        // A pacing indicator only. The existing events cannot tell what was
+        // collected or protected, or why a player chose to leave.
+        if (duration <= earlyAbandon.withinMs && !r.fired && search !== null &&
+            search <= duration && r.searched.seq < r.finish.seq) {
+          earlyAbandon.searchedNoFire++
+          if (quick.has(r.entry.player)) repeat.add(r.entry.player)
+          quick.add(r.entry.player)
+        }
+      }
     }
     const player = first.get(r.entry.player)
     if (!player) first.set(r.entry.player, { earliest: r, latest: r })
@@ -45,7 +65,8 @@ function raidLoop(rounds) {
     group.players++
     if (earliest !== latest && latest.entry.at > earliest.finish.at) group.returned++
   }
-  return { ...report, firstSearchMs: distribution(searches), firstFireMs: distribution(shots) }
+  return { ...report, firstSearchMs: distribution(searches), firstFireMs: distribution(shots),
+    earlyAbandon: { ...earlyAbandon, players: quick.size, repeatPlayers: repeat.size } }
 }
 
 export function summarize(db, date, device='all') {

@@ -171,3 +171,39 @@ test('撤离局首搜只计同一页面的时间，跨页续局与竞技场均�
   assert.equal(none.entries, 0)
   assert.deepEqual(none.firstSearchMs, { samples: 0, p50: null, p90: null })
 })
+
+test('首搜后短局放弃只统计同页、未开火且时序正确的局，分开计算人数与局数', t => {
+  const path = join(temp(t), 'abandon.sqlite')
+  const db = openBehavior(path, () => Date.parse('2026-12-30T05:30:00Z'))
+  function round(id, end, extra, search = 2200) {
+    const game = randomUUID(), page = randomUUID()
+    const events = [
+      { ...event('entered', 1, game), elapsed: 1000 },
+      { ...event('searched', 2, game), elapsed: search },
+    ]
+    if (extra === 'shot') events.push({ ...event('fired', 3, game), elapsed: 2500 })
+    const finish = { ...event('finished', 4, game), elapsed: end, reason: 'abandoned' }
+    if (extra !== 'resume') events.push(finish)
+    const batch = { page, device: 'desktop', events }
+    db.record(batch, { ...user, id })
+    db.record(batch, { ...user, id })
+    if (extra === 'resume')
+      db.record({ page: randomUUID(), device: 'desktop', events: [finish] }, { ...user, id })
+  }
+  round('a', 31000)
+  round('a', 10000)
+  round('b', 20000)
+  round('c', 31001)
+  round('d', 6000, 'shot')
+  round('e', 8000, 'resume')
+  round('f', 6000, null, 6100)
+  db.close()
+  const read = new DatabaseSync(path, { readOnly: true })
+  t.after(() => read.close())
+  const { all } = summarize(read, '2026-12-30').raidLoop
+  assert.equal(all.abandoned, 7)
+  assert.deepEqual(all.earlyAbandon, {
+    withinMs: 30000, timedAbandons: 6, searchedNoFire: 3, players: 2, repeatPlayers: 1,
+  })
+  assert.equal(summarize(read, '2026-12-30', 'mobile').raidLoop.all.earlyAbandon.players, 0)
+})
