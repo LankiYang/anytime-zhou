@@ -182,10 +182,12 @@ export function batchCells(cells, target, cadence = 1) {
       let firstChanged = -1
       let count = 0, used = 0
       for (const part of nearby) {
-        const bounds = part.boundingSphere
-        if (visibility ? !visibility.inView(part) : !view.intersectsSphere(bounds) &&
-          !(part.castShadow && shadow?.intersectsSphere(bounds))) continue
-        const changed = visibility?.trim(part)
+        let changed = false
+        if (visibility) {
+          changed = visibility.prepare(part)
+          if (changed === undefined) continue
+        } else if (!view.intersectsSphere(part.boundingSphere) &&
+                   !(part.castShadow && shadow?.intersectsSphere(part.boundingSphere))) continue
         if (firstChanged < 0 && (changed || active[used] !== part)) firstChanged = count
         active[used++] = part
         if (firstChanged >= 0) mesh.instanceMatrix.array.set(part.instanceMatrix.array.subarray(0, part.count * 16), count * 16)

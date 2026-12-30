@@ -512,9 +512,9 @@ export function expand(scene, arch, props, add, solids, palette) {
     return cell.isInstancedMesh && !cell.material.transparent && !cell.morphTexture && !cell.children.length
   }
   function submitOutside(cell, merge, wind) {
-    if (!cell.visible || !visibility.inView(cell)) return
-    const changed = visibility.trim(cell, wind)
-    if (merge) batchesOutside.append(cell, changed)
+    if (!cell.visible) return
+    const changed = visibility.prepare(cell, wind)
+    if (changed !== undefined && merge) batchesOutside.append(cell, changed)
   }
   for (const part of range.root.children.slice()) {
     if (!isIdentity(part)) continue

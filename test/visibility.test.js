@@ -150,6 +150,44 @@ test('同一城市批次内实例个数不变但成员变化时更新矩阵', ()
   assert.deepEqual(values(group.children[0]), [1])
 })
 
+test('整组入镜时跳过逐实例裁剪，再从边缘回到正面能恢复原矩阵、颜色和尾页', () => {
+  for (const n of [1, 32, 33, 64, 67]) {
+    const centers = Array.from({ length: n }, (_, i) => [i + 1, 0, -110])
+    const mesh = cell(centers, true)
+    const control = cell(centers, true)
+    const clip = staticVisibility()
+    const camera = new PerspectiveCamera(90, 1, 0.1, 250)
+    function draw(x) {
+      camera.position.x = x
+      camera.updateMatrixWorld()
+      clip.begin(camera)
+      const changed = clip.prepare(mesh)
+      clip.trim(control)
+      if (changed !== undefined) {
+        assert.deepEqual(values(mesh), values(control))
+        assert.deepEqual(red(mesh), red(control))
+      }
+      return changed
+    }
+    assert.equal(draw(0), false)
+    assert.equal(mesh.instanceMatrix.version, 0)
+    assert.equal(draw(600), undefined)
+    for (let lap = 0; lap < 2; lap++) {
+      draw(113 + Math.floor(n / 2))
+      const hidden = mesh.count !== n
+      assert.equal(draw(0), hidden)
+      assert.equal(mesh.count, n)
+      assert.equal(draw(0), false)
+    }
+    mesh.castShadow = true
+    camera.rotation.y = Math.PI
+    camera.updateMatrixWorld()
+    clip.begin(camera, new Frustum().setFromProjectionMatrix(camera.projectionMatrix))
+    assert.notEqual(clip.prepare(mesh), undefined)
+    assert.equal(mesh.count, n)
+  }
+})
+
 test('合并地形只更新可见索引段，背向再转回时顶点和三角面原序不变', () => {
   const xyz = []
   for (let i = 0; i < 1024; i++) {
@@ -188,6 +226,15 @@ test('草丛裁剪保留倾角、风动数据和原定每簇叶片数', () => {
   assert.equal(g.attributes.lean.getW(0),2)
   assert.equal(g.attributes.patchOrigin.getX(0),2)
   assert.equal(g.drawRange.count,33)
+  camera.position.z = 120
+  camera.updateMatrixWorld()
+  clip.begin(camera)
+  assert.equal(clip.prepare(mesh), true)
+  assert.equal(g.instanceCount, 2)
+  assert.equal(g.attributes.lean.getW(0), 1)
+  assert.equal(g.attributes.patchOrigin.getX(0), 1)
+  assert.equal(g.attributes.patchOrigin.getX(1), 2)
+  assert.equal(g.drawRange.count, 33)
 })
 
 test('边界分带查询与全多边形在顶点、边上、正反两侧和地图外完全一致', () => {

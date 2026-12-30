@@ -23,11 +23,16 @@ function saveBox(bounds, i) {
 // Test a page once before visiting its members, in particular on large roofs,
 // the valley floor and groundcover. Mixed pages retain the exact leaf test.
 const pageSize = 32
-function membership(length) {
+function resetMasks({ length, masks }) {
   // A 32-bit word per page, including the partial page at the end.
-  const masks = new Int32Array(Math.ceil(length / pageSize)).fill(-1)
+  masks.fill(-1)
   if (length % pageSize) masks[masks.length - 1] = -1 >>> (pageSize - length % pageSize)
-  return { length, masks }
+}
+
+function membership(length) {
+  const row = { length, masks: new Int32Array(Math.ceil(length / pageSize)) }
+  resetMasks(row)
+  return row
 }
 
 function pages(bounds) {
@@ -128,13 +133,17 @@ function intersects(planes, bounds, i, mask) {
   return true
 }
 
-function intersectsSphere(planes, { center, radius }) {
+// -1: out, 0: intersects a plane, 1: wholly inside.
+function sphereClass(planes, { center, radius }) {
+  let whole = 1
   const { x, y, z } = center
   for (let j = 0; j < 6; j++) {
     const { normal: n, constant } = planes[j]
-    if (n.x * x + n.y * y + n.z * z + constant < -radius) return false
+    const d = n.x * x + n.y * y + n.z * z + constant
+    if (d < -radius) return -1
+    if (d < radius) whole = 0
   }
-  return true
+  return whole
 }
 
 // -1 outside, 0 entirely inside. A mixed page only has to test the
@@ -250,11 +259,26 @@ export function staticVisibility() {
     }
   }
 
-  function inView(mesh) {
+  // Only a cell crossing a plane needs instance tests. A cell inside the
+  // main view is also sufficient for every shadow and reflection pass.
+  // undefined means outside, otherwise return whether the buffer changed.
+  function prepare(mesh, wind = false) {
     const sphere = mesh.boundingSphere ?? mesh.geometry.boundingSphere
-    return !mesh.frustumCulled || !sphere || intersectsSphere(view.planes, sphere) ||
-      (mesh.castShadow && shadow?.intersectsSphere(sphere)) ||
-      ((mesh.layers.mask & 1) && mirror?.intersectsSphere(sphere))
+    const state = mesh.frustumCulled && sphere ? sphereClass(view.planes, sphere) : 0
+    if (state < 0 && !(mesh.castShadow && shadow?.intersectsSphere(sphere)) &&
+        !((mesh.layers.mask & 1) && mirror?.intersectsSphere(sphere))) return
+    if (state !== 1) return trim(mesh, wind)
+    // Defer bounds and attribute copies until the first partial view.
+    const row = records.get(mesh)
+    if (!row || (mesh.isInstancedMesh ? mesh.count : mesh.geometry.instanceCount) === row.length) return false
+    if (mesh.isInstancedMesh) mesh.count = row.length
+    else mesh.geometry.instanceCount = row.length
+    for (const { attr, source } of row.attributes) {
+      attr.array.set(source)
+      upload(attr, 0, source.length)
+    }
+    resetMasks(row)
+    return true
   }
 
   function select(mesh, row) {
@@ -317,5 +341,5 @@ export function staticVisibility() {
     const row = indexed(mesh)
     if (row) { chunks.push(row); reusable = false }
   }
-  return { begin, add, trim, inView, get generation() { return generation } }
+  return { begin, add, trim, prepare, get generation() { return generation } }
 }
