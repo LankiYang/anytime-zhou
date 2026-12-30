@@ -188,3 +188,24 @@ test('保险箱路线不预知掉落，前三箱相同，回本率按实际货�
   }
   assert.ok(mixed.overall[5].meanGoods > plain.overall[5].meanGoods)
 })
+
+test('在同一批掉落上试放安全箱，失败保留，成功按未保护货值重算奖金且整包只计一次', () => {
+  for (const safes of [false, true]) {
+    const { overall, breakEven } = routes(5, 61214, safes)
+    for (const [count, row] of Object.entries(overall)) {
+      const { meanGoods, meanProtected, meanAward, meanAwardAfterProtection, reducedAward } = row
+      assert.ok(reducedAward > 0 && reducedAward <= 1)
+      assert.ok(meanAwardAfterProtection >= 0 && meanAwardAfterProtection < meanAward)
+      for (const { replacement, consumed, afterProtection } of breakEven) {
+        const p = afterProtection[count]
+        const loss = meanProtected - replacement - consumed
+        const win = meanGoods + meanAwardAfterProtection - consumed
+        assert.ok(p >= 0 && p <= 1)
+        if (loss >= 0) assert.equal(p, 0)
+        else assert.ok(Math.abs(p * win + (1 - p) * loss) <= (win - loss) * 0.000501)
+      }
+    }
+    assert.equal(breakEven[0].afterProtection[5], 0)
+    assert.ok(breakEven[4].afterProtection[5] > 0)
+  }
+})

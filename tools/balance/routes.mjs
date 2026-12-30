@@ -2,7 +2,7 @@
 // No walking, enemies, vendor purchases or real user profiles.
 import { pathToFileURL } from 'node:url'
 import { economy } from './audit.mjs'
-import { extractionLevel } from '../../src/rules.js'
+import { raidProgress } from '../../src/rules.js'
 import { evacuation } from '../../src/content/raidBalance.js'
 import { currentMap } from '../../src/content/maps/index.js'
 import { loadProfile } from '../../src/application/profile.js'
@@ -29,7 +29,7 @@ function packSafe(p) {
     if (!transfer(bag, copy.layout.bag.indexOf(pos), safe)) continue
     if (copy.secured.length >= safe.cols * safe.rows) break
   }
-  return worth(copy.secured, copy.layout.secured)
+  return raidProgress(copy)
 }
 function summarize(list, kit) {
   const sorted = list.map(row=>row.value).sort((a,b)=>a-b)
@@ -42,6 +42,8 @@ function summarize(list, kit) {
     reached: cuts.map((_, i) => round(list.filter(r => r.level > i).length / list.length)),
     meanGoods: mean('value'),
     meanProtected: mean('secured'),
+    meanAwardAfterProtection: mean('protectedAward'),
+    reducedAward: round(list.filter(row => row.protectedAward < row.award).length / list.length),
     coversReplacement: kit.map(({fromEmpty}) => round(list.filter(r => r.secured > fromEmpty).length / list.length)),
     meanAward: mean('award'),
     meanItems: mean('items'),
@@ -73,10 +75,10 @@ export function routes(samples = 1000, seed = 61214, safes = false) {
     const boxes = loadCases(currentMap.containers,dispatch(Math.floor(rng()*4294967296)))
     for (const {order, results} of entries) {
       const p = newPlayer(profile)
-      let ticks = 0, sites = 0
+      let ticks = 0
       for (const [index, id] of order.entries()) {
         const box = {...boxes[id], contents:boxes[id].contents.slice()}
-        if (box.contents.length) sites++
+        if (box.contents.length) p.siteSearches++
         openContainer(box)
         while (box.revealed < box.contents.length) {
           const scan = advanceSearch(box,STEP)
@@ -84,10 +86,11 @@ export function routes(samples = 1000, seed = 61214, safes = false) {
           if (scan.id) storeLoot(p,scan.id)
         }
         if (results[index+1]) {
-          const value = worth(p.bag)
-          const level = extractionLevel(value, sites)
-          results[index+1].push({ value, secured: packSafe(p), items: p.bag.length, time: ticks * STEP,
-            level, award: evacuation.steps[level-1]?.award ?? 0 })
+          const { exposed: value, level, award } = raidProgress(p)
+          const { safe: secured, award: protectedAward, exposed } = packSafe(p)
+          if (exposed + secured !== value || protectedAward > award) throw Error('分装前后货值或撤离奖金异常')
+          results[index+1].push({ value, secured, items: p.bag.length, time: ticks * STEP,
+            level, award, protectedAward })
         }
       }
     }
@@ -101,6 +104,14 @@ export function routes(samples = 1000, seed = 61214, safes = false) {
     requiredExtraction: Object.fromEntries(points.map(n => {
       const { meanGoods, meanAward } = overall[n]
       return [n, round((fromEmpty + consumed) / (fromEmpty + meanGoods + meanAward))]
+    })),
+    // This assumes everyone reaches the decision point. On success the
+    // protected goods are already included in sales. Only a loss gets
+    // a separate credit for them. Clamp to zero for self-funding kits.
+    afterProtection: Object.fromEntries(points.map(n => {
+      const { meanGoods, meanProtected, meanAwardAfterProtection } = overall[n]
+      const uncovered = fromEmpty - meanProtected
+      return [n, round(Math.max(0, uncovered + consumed) / (uncovered + meanGoods + meanAwardAfterProtection))]
     })),
   }))
   return {
