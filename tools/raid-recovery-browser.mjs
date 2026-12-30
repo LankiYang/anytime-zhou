@@ -23,6 +23,7 @@ const quality = Number(process.env.QA_QUALITY)
 if (process.env.QA_QUALITY) assert.ok([25, 50, 100].includes(quality))
 const graphics = process.argv.includes('--graphics')
 const traceInput = process.argv.includes('--trace-input')
+const silence = process.argv.includes('--silence')
 const shot = folder + (mobile ? 'mobile-' : '')
 const origin = 'http://127.0.0.1:15544'
 const toy = { id: '12345678', origins: [origin], secret: randomUUID() }
@@ -80,6 +81,29 @@ try {
           }
         : { viewport: { width: 1440, height: 810 } },
     )
+    if (silence) await page.addInitScript(() => {
+      // Suppress application messages on exactly one connection, leaving
+      // native ping/pong and any subsequent real connection intact.
+      let current, muted, started, dropped = 0
+      window.WebSocket = class extends WebSocket {
+        constructor(...args) {
+          super(...args)
+          current = this
+          this.addEventListener('message', e => {
+            if (this !== muted) return
+            dropped++
+            e.stopImmediatePropagation()
+          })
+        }
+      }
+      window.silenceRoom = () => {
+        if (current?.readyState !== WebSocket.OPEN) throw Error('没有活动房间')
+        muted = current
+        started = performance.now()
+      }
+      window.silenceResult = () => current !== muted && current?.readyState === WebSocket.OPEN &&
+        { dropped, elapsed: Math.round(performance.now() - started) }
+    })
     await page.route('**/*', (route) =>
       new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort(),
     )
@@ -295,13 +319,23 @@ globalThis.toy={
     const mode = () => panel.dataset.mode || (hud.hidden ? 'hidden' : 'play')
     const now = () => Math.round(performance.now())
     const log = (...args) => console.log('[bag]', now(), ...args)
-    let before, count = 0
+    let before, arrival, count = 0
     window.addEventListener('keydown', e => {
-      if (e.code === 'Tab') before = mode()
+      if (e.code !== 'Tab') return
+      arrival = performance.now()
+      before = mode()
     }, true)
     window.addEventListener('keydown', e => {
-      if (e.code === 'Tab') log('key', ++count, before, mode(), e.defaultPrevented, e.repeat,
-        e.target.tagName, 'latency', Math.round(performance.now() - e.timeStamp))
+      if (e.code !== 'Tab') return
+      const end = performance.now()
+      const id = ++count
+      // Both stamps use the document time origin. A listener in capture
+      // runs before the game's document handler, the bubble listener after.
+      // The next callback is not a GPU-complete or screen-paint timestamp.
+      log('key', id, before, mode(), e.defaultPrevented, e.repeat,
+        e.target.tagName, 'latency', Math.round(end - e.timeStamp),
+        'queued', Math.round(arrival - e.timeStamp), 'handler', Math.round((end - arrival) * 10) / 10)
+      requestAnimationFrame(() => log('next-callback', id, Math.round(performance.now() - end)))
     })
     const events = new MutationObserver(() => log('mode', mode()))
     events.observe(panel, { attributes: true, attributeFilter: ['data-mode'] })
@@ -329,6 +363,18 @@ globalThis.toy={
   }
   assert.equal(matches.length, 2)
   assert.deepEqual(errors, [])
+  if (silence) {
+    console.log('Testing silent socket')
+    await page.evaluate(() => window.silenceRoom())
+    await page.waitForFunction(() => window.silenceResult(), null, { timeout: timed(20000) })
+    await live()
+    const result = await page.evaluate(() => window.silenceResult())
+    assert.ok(result.dropped > 0)
+    assert.equal(matches.length, 3)
+    assert.equal(matches[2], matches[0])
+    assert.deepEqual(errors, [])
+    console.log('PASS silent socket rejoined same room once', JSON.stringify(result))
+  }
 } catch (e) {
   if (!page?.isClosed()) await page?.screenshot({ path: shot + 'failure.png' }).catch(() => {})
   if (!page?.isClosed())
