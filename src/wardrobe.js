@@ -108,8 +108,12 @@ function weave() {
   tex.anisotropy = 8
   return tex
 }
+// The deterministic weave is identical on each actor and fallen pack.
+// Keep one immutable pixel source. Each owner can dispose or transform
+// its own texture without invalidating another actor's texture object.
+let fabricSource
 export function textiles() {
-  const fibers = weave()
+  const fibers = (fabricSource ??= weave()).clone()
   const canvas = (color, size = 0.27) => {
     const fabric = pbr('fabric_leather_02', color, size, 0.53, 0.04, 0.74)
     fabric.map = fibers

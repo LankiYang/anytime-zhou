@@ -64,6 +64,25 @@ async function rigs(t) {
   }))
 }
 
+test('角色与背包复用布纹像素，但各自纹理可以单独调整和释放', async (t) => {
+  await rigs(t)
+  const a = textiles()
+  const b = textiles()
+  const first = a.bag.map
+  const second = b.bag.map
+  assert.equal(first, a.glove.map)
+  assert.notEqual(first, second)
+  assert.equal(first.source, second.source)
+  assert.equal(second.image.width, 768)
+  assert.equal(second.image.height, 768)
+  first.repeat.set(2, 3)
+  first.dispose()
+  assert.deepEqual(second.repeat.toArray(), [1, 1])
+  assert.equal(second.wrapS, T.RepeatWrapping)
+  assert.equal(second.anisotropy, 8)
+  assert.equal(second.colorSpace, T.SRGBColorSpace)
+})
+
 function hands(root, right, left) {
   for (const [key, resting] of [['Right', right], ['Left', left]]) {
     assert.equal(root.getObjectByName(key + 'Grip').visible, !resting)

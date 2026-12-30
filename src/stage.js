@@ -40,9 +40,12 @@ export function createStage(render, state, { root = document.getElementById('ops
   const materials = textiles()
   const owner = state.page === 'bag' ? state.raid.p : state.raid.profile
   let visual = lookKey(owner.gear)
-  const opening = selected(owner)
+  const opening = (inventory && designOf('weapon', owner.gear?.weapon)) || selected(owner)
   let held = displayProp(opening, owner.gear)
-  let primary = displayProp(opening, owner.gear, false)
+  // A live inventory never visits the workshop turntable. Its thumbnails
+  // come from the exact assembly on each item, independently of the prop
+  // in the operator's hands.
+  let primary = inventory ? null : displayProp(opening, owner.gear, false)
   const hero = characterOf(owner)
   const actor = operator(scene, 0, materials, held, hero.model)
   const lineup = createLineup?.(scene, materials, state)
@@ -51,7 +54,7 @@ export function createStage(render, state, { root = document.getElementById('ops
   const turntable = new T.Group()
   const partFocus = new T.Vector3()
   const lastFocus = new T.Vector3()
-  centerModel(primary)
+  if (primary) centerModel(primary)
   const renderIcon = thumbnails(render)
   function paintSkinTiles(container, fallbackStyle = null, fallbackLook = null) {
     if (!container) return
@@ -117,23 +120,24 @@ export function createStage(render, state, { root = document.getElementById('ops
   function syncCollection(q, gear) {
     const design = designOf('weapon', gear?.weapon) || selected(q)
     const styleKey = lookKey(gear)
-    if (primary.style !== design || visual !== styleKey) {
+    if (held.style !== design || visual !== styleKey) {
       visual = styleKey
-      releaseModel(primary.root)
+      if (primary) {
+        releaseModel(primary.root)
+        primary = centerModel(displayProp(design, gear, false))
+        turntable.add(primary.root)
+      }
       releaseModel(held.root)
-      primary = displayProp(design, gear, false)
       held = displayProp(design, gear)
       const hand = actor.prop
       hand.clear()
       // Preserve the animated parent transform and the two glove anchors.
       for (const part of held.root.children) hand.add(part.clone())
-      centerModel(primary)
-      turntable.add(primary.root)
     }
     actor.prop.visible = !!gear?.weapon
     actor.dressGear(gear)
     for (const slot of ['secondary', 'sidearm', 'melee']) {
-      if (slot === 'secondary' && !gear?.secondary) continue
+      if ((slot === 'secondary' && !gear?.secondary) || (inventory && slot === 'sidearm' && !gear?.sidearm)) continue
       const chosen = slot === 'secondary' ? designOf(slot,gear.secondary) :
         slot === 'sidearm' && gear?.sidearm ? designOf('sidearm', gear.sidearm) : selected(q, slot)
       const assembly = slot === 'secondary' ? asWeapon(gear,slot) : undefined
@@ -148,7 +152,7 @@ export function createStage(render, state, { root = document.getElementById('ops
     }
   }
   turntable.position.y = 1.185
-  turntable.add(primary.root)
+  if (primary) turntable.add(primary.root)
   turntable.visible = false
   scene.add(turntable)
   const { raid } = state
@@ -449,7 +453,7 @@ export function createStage(render, state, { root = document.getElementById('ops
       : (inspection?.look ??
         (!fitting && state.page === 'loadout' ? inspection || state.lo?.draft?.look || q : q))
     // Appearance previews do not change the active profile.
-    const skin = primary.paint(style, t, !fitting)
+    const skin = primary?.paint(style, t, !fitting)
     held.paint(style, t, !fitting)
     carryModels.secondary?.paint(style, t, !fitting, 'secondary')
     function paintSkinTiles(container, fallbackStyle = null, fallbackLook = null) {
@@ -497,7 +501,7 @@ export function createStage(render, state, { root = document.getElementById('ops
         }
       }
       const canvas = root.querySelector('canvas.rack-art:not([data-ready])')
-      if (canvas)
+      if (canvas && primary)
         renderIcon(
           canvas,
           [
@@ -519,7 +523,7 @@ export function createStage(render, state, { root = document.getElementById('ops
         if (model.root.parent !== turntable) turntable.add(model.root)
       } else if (model.root.parent === turntable) model.root.removeFromParent()
     }
-    primary.root.visible = previewItem === primary && (state.page !== 'bench' || !!equipped?.weapon)
+    if (primary) primary.root.visible = previewItem === primary && (state.page !== 'bench' || !!equipped?.weapon)
     turntable.visible = mode === 'item' || mode === 'detail' || (!!fitting && isItem(previewSlot))
     actor.pivot.visible = !turntable.visible
     if (actor.pivot.visible) actor.update(t, yaw, settings)

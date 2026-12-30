@@ -176,10 +176,7 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
     if (previous === 'settings' && page !== previous) dismissSettings()
     state.page = page
     if(previous !== page) input.sync()
-    if (page === 'bag') {
-      inventoryStage ??= createStage(render, state, { root: el('online-panel') })
-      inventoryStage.pageChanged()
-    }
+    if (page === 'bag') inventoryStage?.pageChanged()
     el('panel').hidden = true
     el('hud').hidden = page !== 'play'
     if (page !== 'play') {
@@ -521,8 +518,16 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
         lastMap = now
       }
       if (draw) {
-        if (inspecting) inventoryStage.draw(Math.max(dt, Math.min(0.12, (now - lastDraw) / 1000)))
-        else render.draw()
+        if (inspecting) {
+          // Build the avatar only on the first frame that can actually
+          // draw it. Tab and the server's search receipt can update the
+          // inventory immediately, even while the GPU is still occupied.
+          if (!inventoryStage) {
+            inventoryStage = createStage(render, state, { root: el('online-panel') })
+            inventoryStage.pageChanged()
+          }
+          inventoryStage.draw(Math.max(dt, Math.min(0.12, (now - lastDraw) / 1000)))
+        } else render.draw()
         pacer.submitted()
         lastDraw = now
         redraw = false
