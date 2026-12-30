@@ -172,6 +172,11 @@ test('保险箱路线不预知掉落，前三箱相同，回本率按实际货�
     const { n, meanGoods, meanAward, reached } = run.overall[5]
     assert.equal(n, 5 * run.five.length)
     assert.ok(reached.every((r, i) => r >= 0 && r <= (i ? reached[i-1] : 1)))
+    for (const {meanGoods, meanProtected, coversReplacement} of Object.values(run.overall)) {
+      assert.ok(meanProtected > 0 && meanProtected <= meanGoods)
+      assert.equal(coversReplacement.length, kit.length)
+      assert.ok(coversReplacement.every((r, i) => r >= 0 && r <= (i ? coversReplacement[i-1] : 1)))
+    }
     assert.equal(run.breakEven.length, kit.length)
     for (const { tier, replacement, consumed, requiredExtraction } of run.breakEven) {
       assert.equal(replacement, kit[tier].fromEmpty)
