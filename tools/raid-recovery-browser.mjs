@@ -170,7 +170,8 @@ globalThis.toy={
   await click('[data-fit=acceptKit]')
   await page.waitForTimeout(500)
   if (await page.locator('[data-fit=confirm]').first().isVisible()) await click('[data-fit=confirm]')
-  if (graphics) {
+  if (graphics || process.env.QA_ENTRY !== undefined) {
+    if (process.env.QA_ENTRY !== undefined) assert.match(process.env.QA_ENTRY, /^\d+$/)
     await click('[data-lobby=entries]')
     await click('.ep-list [data-lobby=entryPick][data-index="' + (Number(process.env.QA_ENTRY) || 0) + '"]')
     await click('.ep [data-lobby=confirm]')
@@ -270,6 +271,13 @@ globalThis.toy={
   await page.keyboard.press('Tab')
   await page.waitForSelector('[data-mode=bag]')
   await page.keyboard.up('KeyC')
+  // A visible panel alone could miss a deferred avatar stage that never
+  // actually renders. These thumbnails are populated by stage.draw().
+  await page.waitForFunction(() => {
+    const icons = document.querySelectorAll('#online-panel canvas[data-mini]')
+    return icons.length > 0 && [...icons].every(icon => icon.hasAttribute('data-ready'))
+  })
+  console.log('PASS inventory thumbnails drawn')
   await page.waitForTimeout(900)
   await page.screenshot({ path: shot + 'bag.png' })
   if (mobile && process.argv.includes('--rotate')) {
