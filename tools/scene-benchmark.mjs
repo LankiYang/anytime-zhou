@@ -31,10 +31,14 @@ const options = {
 const baseline = process.env.COMPARE_ROOT
 if (baseline) assert.ok(!process.env.PROFILE && !options.passes && !options.countOnly,
   '同机逐帧对照需要正常绘制，不能与单独性能采样合用')
-const source = await readFile('tools/scene-view.js', 'utf8')
+const inventory = process.argv.includes('--inventory')
+if (inventory) assert.ok(options.capture && !options.pan && !options.passes && !options.countOnly,
+  '背包装备对照需要 CAPTURE 目录，不能与转向或统计模式合用')
+const viewFile = inventory ? 'scene-inventory.js' : 'scene-view.js'
+const source = await readFile(join('tools', viewFile), 'utf8')
 async function compile(dir) {
   const bundle = await build({
-    stdin: { contents: source, sourcefile: 'scene-view.js', resolveDir: resolve(dir, 'tools') },
+    stdin: { contents: source, sourcefile: viewFile, resolveDir: resolve(dir, 'tools') },
     bundle: true, minify: !process.env.PROFILE, target: 'chrome110', write: false, banner: { js: header },
   })
   return bundle.outputFiles[0].contents
@@ -104,7 +108,23 @@ try {
     console.error(side, result.index, result.name, result.calls, result.triangles, result.medianMs || '')
     return result
   }
-  for (const point of options.points) {
+  async function captureInventory(view, index, side) {
+    const { images, ...stats } = await view.evaluate(i => window.inventoryAt(i), index)
+    const dir = join(options.capture, side)
+    await mkdir(dir, { recursive: true })
+    for (const [key, data] of Object.entries(images)) {
+      assert.match(key, /^(avatar|\d+-[a-zA-Z]+)$/)
+      await writeFile(join(dir, 'q' + options.quality + '-' + index + '-' + key + '.png'), Buffer.from(data, 'base64'))
+    }
+    return stats
+  }
+  const points = inventory ? Array.from({ length: summary.variants }, (_, i) => i) : options.points
+  for (const point of points) {
+    if (inventory) {
+      if (reference) comparison.scenes.push(await captureInventory(reference, point, 'before'))
+      scenes.push(await captureInventory(page, point, reference ? 'after' : ''))
+      continue
+    }
     if (!reference) {
       scenes.push(await save(await page.evaluate(index=>window.sceneAt(index),point), ''))
       continue

@@ -7,7 +7,7 @@ import sharp from 'sharp'
 
 const [before, after] = process.argv.slice(2)
 if (!before || !after) throw Error('请指定原版和新版截图目录')
-const list = async dir => (await readdir(dir)).filter(name => /^q\d+-\d+\.png$/.test(name)).sort()
+const list = async dir => (await readdir(dir)).filter(name => /^q\d+-\d+(?:-avatar|-\d+-[a-zA-Z]+)?\.png$/.test(name)).sort()
 const names = await list(before)
 assert.ok(names.length, '没有找到基准截图')
 assert.deepEqual(await list(after), names, '对照组的画质和机位须一致')
