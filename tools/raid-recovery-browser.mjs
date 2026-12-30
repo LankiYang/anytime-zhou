@@ -156,6 +156,20 @@ globalThis.toy={
     )
   await live()
   console.log('entered', await page.locator('#weapon').textContent())
+  if (process.argv.includes('--opening')) {
+    // The first snapshot may still be at tick zero. Check the actual HUD
+    // after the server publishes nearby boxes, before the initial pin expires.
+    await page.waitForFunction(() => /◆.*[0-9]+ m/.test(document.querySelector('#haul')?.textContent))
+    const target = page.locator('#haul')
+    assert.ok(await target.isVisible())
+    assert.ok(await target.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight &&
+        el.scrollWidth <= el.clientWidth + 1
+    }), '首箱名称和距离应在视野内')
+    console.log('opening', await target.innerText())
+    await page.screenshot({ path: shot + 'opening.png' })
+  }
   if (graphics) {
     const cpu = await page.context().newCDPSession(page)
     const rate = Number(process.env.QA_CPU) || 1
