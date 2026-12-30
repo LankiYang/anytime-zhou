@@ -1,12 +1,25 @@
-import { gearId, parts } from '../../kitCatalog.js'
+import { parts } from '../../kitCatalog.js'
+import { buyQuote } from '../../exchange.js'
 import { loadWeapons } from '../weaponSlots.js'
 import { initAmmo, refreshAmmo } from '../ammo.js'
 
+const gun = id => parts[id]?.k === 'weapon' || parts[id]?.k === 'sidearm'
+const firearms = Object.keys(parts).filter(gun).sort((a, b) => parts[a].value - parts[b].value)
+
 export function needsRelief(profile, gear, bag, secured) {
   const { weapon, secondary, sidearm } = gear
-  if (weapon || secondary || sidearm || !(profile.credits < parts[gearId('sidearm', 1)].value)) return false
-  const gun = (id) => ['weapon', 'sidearm'].includes(parts[id]?.k)
-  return !profile.stash.some(gun) && !bag.some(gun) && !secured.some(gun)
+  const { credits } = profile
+  if (weapon || secondary || sidearm || !Number.isSafeInteger(credits) || credits < 0) return false
+  if (profile.stash.some(gun) || bag.some(gun) || secured.some(gun)) return false
+  // Compare the current supplier's actual remaining stock, including
+  // purchases this period. A player listing can vanish before deployment.
+  for (const id of firearms) {
+    // The catalogue value is only a lower bound on the retail price.
+    if (parts[id].value > credits) break
+    const offer = buyQuote(profile, id)
+    if (offer && offer.cost <= credits) return false
+  }
+  return true
 }
 
 // Issue after embark. The loan never gets an inventory UID or a stash entry.

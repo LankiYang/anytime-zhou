@@ -478,3 +478,40 @@ test('同一新档失利、回收保住的货、重新配装，再连续交付�
   assert.deepEqual(second.room.connect('A').read().result, cargo)
   assert.equal(after.pending, undefined)
 })
+
+test('新档连败且不卖初始库存，先用当期零售价配枪，最后一次确实买不起才获借枪', () => {
+  let profile = loadProfile().profile
+  const rifle = outfit(profile)
+  const pistol = structuredClone(rifle)
+  pistol.gear.weapon = 0
+  pistol.gear.sidearm = 1
+  const opening = profile.credits
+  let spent = 0
+  const path = []
+  for (let i = 0; i < 10; i++) {
+    const { start, step } = shortRaid()
+    const player = start('A', profile)
+    const { self } = player.read()
+    path.push(self.relief ? 'loan' : self.gear.weapon ? 'rifle' : 'pistol')
+    const result = act(step, player, 'abandon').result
+    profile = loadProfile(JSON.parse(JSON.stringify(player.profile))).profile
+    assert.equal(profile.credits, opening - spent)
+    assert.equal(profile.wins, 0)
+    assert.equal(profile.mission, 0)
+    assert.equal(profile.gear.sidearm, 0)
+    if (self.relief) {
+      assert.equal(result.netValue, 0)
+      break
+    }
+    assert.ok(result.netValue < 0)
+    for (const plan of [rifle, pistol]) {
+      const ticket = kitQuote(profile, plan)
+      if (!ticket.ready) continue
+      assert.ok(applyKit(profile, plan, ticket))
+      spent += ticket.cost
+      break
+    }
+  }
+  assert.deepEqual(path, ['rifle', 'rifle', 'rifle', 'pistol', 'pistol', 'loan'])
+  assert.equal(profile.credits, opening - spent)
+})

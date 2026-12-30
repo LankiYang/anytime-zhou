@@ -5,6 +5,11 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
+import { loadProfile } from '../src/application/profile.js'
+import { outfit } from '../src/kit.js'
+import { buyQuote } from '../src/exchange.js'
+import { metrics } from '../src/fitting/data.js'
+import { briefing, briefingFooter } from '../src/fitting/briefing.js'
 import { shortRaid, visible } from '../test/fixtures/raidLoop.js'
 import { EXIT_SECONDS, TICK_HZ } from '../src/simulation/timing.js'
 
@@ -21,6 +26,7 @@ const bundle = await build({
     import { applyDevice } from './src/online/controls.js'
     document.getElementById('hud').hidden = true
     window.events = []
+    window.activate = applyDevice
     let seq = 0
     const panel = createPanels(document.getElementById('online-panel'), {
       returnToExit(id) { window.exitHint = id },
@@ -84,6 +90,47 @@ try {
       })
       assert.equal(blocked, undefined, width + ' ' + await control.innerText() + ' 被遮挡，y=' + blocked)
     }
+    // A first loss can leave the player unarmed. Check the actual
+    // briefing at the two sides of the current supplier's price.
+    const profile = loadProfile().profile
+    profile.gear.weapon = 0
+    profile.gearUids = {}
+    const retail = buyQuote(profile, 'modsidearm1').cost
+    for (const credits of [retail - 1, retail]) {
+      profile.credits = credits
+      const ctx = { q: profile, ui: {}, briefing: true, ...metrics(profile, outfit(profile)) }
+      const html = briefing(ctx) + briefingFooter(ctx)
+      await page.evaluate(([view, mode]) => {
+        window.activate(mode)
+        const root = document.getElementById('ops')
+        root.hidden = false
+        root.className = 'sw-lobby'
+        root.dataset.sw = 'kit'
+        root.dataset.fitting = 'briefing'
+        root.innerHTML = '<main class="ft-page"><div class="ft-layout">' + view + '</div></main>'
+      }, [html, device])
+      const hint = await visibleControl('.bf-check [role=status]')
+      assert.ok(await hint.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 12))
+      await readyToTap(hint)
+      assert.match(await hint.innerText(), credits < retail ? /可借手枪/ : /未装备枪械/)
+      const left = await page.locator('.bf-left').boundingBox()
+      const right = await page.locator('.bf-right').boundingBox()
+      assert.ok(left.x + left.width < right.x, width + ' 配装栏不能重叠')
+      assert.ok(await page.locator('.bf-pocket').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+      if (width < height) assert.ok((await page.locator('[data-fit=acceptKit]').boundingBox()).height >= 38)
+      for (const selector of ['[data-fit=acceptKit]', '[data-fit=plans]', '.bf-pocket',
+        '[data-fit=inspect][data-slot=pack]', '[data-fit=inspect][data-slot=sidearm]'])
+        await readyToTap(await visibleControl(selector))
+      if (credits < retail) await shot('loan')
+    }
+    await page.evaluate(() => {
+      const root = document.getElementById('ops')
+      root.hidden = true
+      root.replaceChildren()
+      root.className = ''
+      delete root.dataset.fitting
+      delete root.dataset.sw
+    })
     const { start, step, room } = shortRaid({ exit: true })
     const player = start()
     assert.equal(player.send('open', { box: 'supply' }), 'queued')
@@ -200,7 +247,7 @@ try {
     assert.equal(await report.locator('.rp-found').count(), 1)
     await visibleControl('[data-room-action="lobby"]')
     await page.close()
-    console.log(width + '×' + height, '揭晓、整批收取、成功撤离、即时保护、拆盒换弹与失利保留通过')
+    console.log(width + '×' + height, '借枪与选配提示、揭晓、整批收取、成功撤离、即时保护、拆盒换弹与失利保留通过')
   }
   assert.deepEqual(errors, [])
 } finally {

@@ -1,3 +1,4 @@
+import { needsRelief } from '../simulation/room/relief.js'
 import { firstGrade } from '../simulation/ammo.js'
 import { returnLabel } from '../online/lobbyText.js'
 import { characterOf } from '../content/characters.js'
@@ -7,16 +8,24 @@ import { equipTile } from './overview.js'
 import { occupied } from './data.js'
 import { slotCount } from '../compartments.js'
 
+function weaponHint({ gear, carrier }) {
+  if (gear.weapon || gear.secondary || gear.sidearm) return ''
+  return needsRelief(carrier, gear, carrier.prepared, carrier.secured)
+    ? '常规撤离局可借手枪 · 局后归还'
+    : '未装备枪械 · 点击枪位可选配'
+}
+
 export function briefing(ctx) {
   const { q, report, value, weight, locked, zones } = ctx
   const actor = characterOf(q)
   const grade = firstGrade(ctx.gear, ctx.carrier.prepared, ctx.carrier.layout.prepared)
   const slots = (list) => list.map((slot) => equipTile(slot, ctx)).join('')
   const cells = (d) => '余 ' + (slotCount(d) - occupied(d)) + ' 格'
+  const unarmed = !locked && !report.reason && !report.changed && weaponHint(ctx)
   const hint = locked
     ? '已准备 · 取消准备后可调整'
     : report.reason ||
-      (report.changed ? (report.cost ? '待补购　' + currency(report.cost) : '待应用 · 使用已有物资') : '')
+      (report.changed ? (report.cost ? '待补购　' + currency(report.cost) : '待应用 · 使用已有物资') : unarmed)
   return `<div class="bf-identity">
      <span>${icon('armor')} ${actor.name}</span><b>${actor.callSign}</b>
      <div title="参考重量 88 千克">装备价值　${currency(value)}　　${icon('scale')} ${weight.toFixed(1)} 千克</div>
@@ -28,10 +37,10 @@ export function briefing(ctx) {
        <button data-fit="supply" data-type="ammo">${icon('rounds')} ${grade > 1 ? '首匣 ' + grade + ' 级弹' : '弹药配置'}</button>
        <button data-fit="supply" data-type="med">${icon('med')} 药品配置</button>
       </div>
-      <button class="bf-pocket" data-fit="supply" data-type="all">口袋 ${cells(zones.pocket)}　·　安全箱 ${cells(zones.safe)}　›</button>
+      <button class="bf-pocket" data-fit="supply" data-type="all"><span>口袋 ${cells(zones.pocket)}</span><i aria-hidden="true">·</i><span>安全箱 ${cells(zones.safe)}　›</span></button>
     </section>
     <div class="bf-actions bf-check">
-     ${hint ? `<p role="status">${hint}</p>` : ''}
+     ${hint ? `<p role="status"${unarmed ? ' class="bf-weapon-hint"' : ''}>${hint}</p>` : ''}
      <button data-fit="plans" title="配装方案　L" aria-keyshortcuts="L"><kbd>L</kbd> 配装方案</button>
      <button data-fit="acceptKit" class="ft-accent" ${locked ? 'disabled' : ''}>${report.changed && report.cost ? '核对补购并确认' : ctx.preparing ? '确认并准备' : '确认配装'}</button>
     </div>`

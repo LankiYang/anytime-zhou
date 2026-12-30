@@ -135,6 +135,20 @@
   color: #ffdb88;
   font-size: 1.2em;
 }
+.bf-check .bf-weapon-hint {
+  font-size: max(12px, 1.2em);
+  white-space: nowrap;
+  text-shadow: 0 1px 3px #000;
+}
+@media (orientation: landscape) and (max-height: 640px), (orientation: landscape) and (max-width: 1120px) {
+  .bf-check .bf-weapon-hint {
+    bottom: 50%;
+    right: calc(100% + 0.8em);
+    transform: translateY(50%);
+    background: #07131ed9;
+    padding: 0.25em 0.55em;
+  }
+}
 .ft-foot.bf-foot {
   /* Anchor to the screen even when the 16:9 fitting stage is letterboxed. */
   inset: auto calc(50% - 50vw) calc(50% - 50vh);
@@ -178,6 +192,44 @@
   font-size: max(10px, 1.12em);
 }
 @media (max-aspect-ratio: 1/1) {
+  /* Portrait fits 56 units across. Leave four units between the 21 and
+     25 unit equipment columns, and use the free space below for actions. */
+  .bf-identity,
+  .bf-left {
+    left: 3em;
+  }
+  .bf-right {
+    right: 3em;
+  }
+  .bf-side .ft-slot {
+    height: 10.5em;
+  }
+  .bf-side .ft-slot small {
+    font-size: max(10px, 1.02em);
+  }
+  .bf-side .ft-slot .ft-caption {
+    font-size: max(9px, 1.13em);
+  }
+  .bf-actions {
+    left: 3em;
+    right: 3em;
+    width: auto;
+  }
+  #ops[data-fitting] .ft-page .bf-actions button {
+    font-size: max(12px, 1.28em);
+  }
+  #ops[data-fitting] .ft-page .bf-supplies button,
+  #ops[data-fitting] .ft-page .bf-pocket {
+    font-size: max(10px, 1.1em);
+  }
+  #ops[data-fitting] .ft-page .bf-pocket {
+    flex-direction: column;
+    gap: 0.35em;
+    min-height: 4.4em;
+  }
+  .bf-pocket i {
+    display: none;
+  }
   .ft-foot.bf-foot {
     padding-inline: 1.5em;
     gap: 0.5em;
