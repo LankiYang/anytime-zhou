@@ -82,6 +82,47 @@ test('引导只选同步到的普通箱，跳过空箱、失效目标，玩家�
   assert.equal(guideFirstSearch(active), undefined)
 })
 
+test('首箱不足三件时，关闭搜索才选下一箱，手动清除、达标或到时即停止', () => {
+  for (const stop of ['manual', 'time', 'bonus', 'limit', 'exit']) {
+    const raid = firstTrip(entries[0])
+    const first = guideFirstSearch(raid)
+    const { p } = raid
+    raid.crates[first.boxId].opened = true
+    p.searches = p.haul.progress = 1
+    assert.equal(guideFirstSearch(raid, true), undefined)
+    assert.equal(raid.waypoint, null)
+    assert.equal(guideFirstSearch(raid, true), undefined)
+    const next = guideFirstSearch(raid)
+    assert.ok(next && next.boxId !== first.boxId)
+    assert.equal(raid.waypoint, next)
+    if (stop === 'manual') cancelFirstSearch(raid)
+    if (stop === 'time') p.clock = RAID_SECONDS - 121
+    if (stop === 'bonus') p.haul.bonus = 6500
+    if (stop === 'limit') p.searches = 3
+    if (stop === 'exit') raid.selectedExit = { id: 'D' }
+    assert.equal(guideFirstSearch(raid, true), undefined)
+    assert.equal(guideFirstSearch(raid), undefined)
+    assert.equal(raid.waypoint, null)
+    if (stop === 'bonus') assert.ok(guideExtraction(raid))
+  }
+})
+
+test('西溪首次搜箱会避开贴近的巡逻点，另一箱不可用时原地保留可达路线', () => {
+  const entry = entries.find(p => p.name === '西溪浅滩')
+  const raid = firstTrip(entry)
+  const near = raid.crates.filter(c => c.available && !c.base && !['保险箱', '机密箱'].includes(c.name))
+    .sort((a,b) => distance(raid.p,a) - distance(raid.p,b))
+  const safer = guideFirstSearch(raid)
+  assert.equal(raid.crates[safer.boxId], near[1])
+  const other = firstTrip(entry)
+  for (const c of other.crates) c.available = c.id === near[0].id
+  const fallback = guideFirstSearch(other)
+  assert.equal(other.crates[fallback.boxId].id, near[0].id)
+  const length = (p, to) => nav.route(p, to).reduce(({at,sum}, next) =>
+    ({at:next, sum:sum+distance(at,next)}), {at:p, sum:0}).sum
+  assert.ok(length(raid.p, safer) <= length(other.p, fallback) + 8)
+})
+
 test('外围十二个地点使用独立登记箱，每个登记箱均在其所属区域内', () => {
   assert.equal(desks.length, sites.length)
   assert.equal(new Set(desks).size, sites.length)

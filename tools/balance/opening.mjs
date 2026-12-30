@@ -5,7 +5,6 @@ import assert from 'node:assert/strict'
 import { spillwayWorld } from '../../server/map.js'
 import { createRoom } from '../../server/room.js'
 import { loadProfile } from '../../src/application/profile.js'
-import { approachBox } from '../../src/atlas.js'
 import { guideExtraction, guideFirstSearch } from '../../src/online/raidGuide.js'
 import { command } from '../../src/simulation/protocol.js'
 import { SpatialGrid } from '../../src/simulation/spatial.js'
@@ -78,23 +77,19 @@ function opening(entry) {
         const c = index.get(row.id)
         if (c) Object.assign(c, { available: !row.empty, opened: row.opened })
       }
-      const pin = !visited.size ? guideFirstSearch(raid) : caseIndex.around(raid.p, 110)
-        .filter(c => c.available && !c.opened && !c.base && !visited.has(c.id) &&
-          c.name !== '机密箱' && c.name !== '保险箱')
-        .sort((a, b) => distance(raid.p, a) - distance(raid.p, b))
-        .map(box => approachBox(raid, box)).find(Boolean)
+      const pin = guideFirstSearch(raid)
       assert.ok(pin, spawn.name + ' missing supply pin')
       const box = crates[pin.boxId].id
       walk(pin)
       first ??= seconds(room.tick)
       visited.add(box)
       send('open', { box })
+      guideFirstSearch(raid, !!frame.search)
       for (let i = 0; i < TICK_HZ * 15 && frame.search?.items.length < frame.search?.total; i += 4) advance(4)
       const { items, revision, total } = frame.search
       assert.equal(items.length, total)
       send('gather', { box, count: total, revision, inventory: raid.p.inventory })
       send('close')
-      guideFirstSearch(raid)
     }
     complete = seconds(room.tick)
     exit = guideExtraction(raid)

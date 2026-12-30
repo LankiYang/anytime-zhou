@@ -388,8 +388,10 @@ export class HUD {
     if (haul) {
       const next = nextAward(haul)
       const small = mobile()
+      const supply = this.raid.firstSearch && haul.progress
+        ? '◆ 下箱 ' + Math.round(distance(p, this.raid.firstSearch)) + ' m' : ''
       const route = selectedExit && !this.raid.via && !exitStatus(selectedExit,p,this.raid.power)
-        ? selectedExit.id + ' 点 ' + Math.round(distance(p,selectedExit)) + ' m' : ''
+        ? selectedExit.id + ' 点 ' + Math.round(distance(p,selectedExit)) + ' m' : supply
       const tip = next ? [next.sites && '再搜 ' + next.sites + ' 箱', next.value && '差 ' + cash(next.value)]
         .filter(Boolean).join(' · ') + '　奖励升至 ' + cash(next.award) : '已达最高档'
       const summary = haul.exposed || haul.safe || haul.cash
@@ -399,7 +401,7 @@ export class HUD {
           : '搜物资 · 带出有奖'
       const step = delivery ? task : haul.bonus ? '合约达成' : contract[0] + ' ' + cash(haul.progress) + '/' + cash(haul.target)
       setNode(n.haul, (small ? '<span>' + step + (route ? ' · ' + route : '') + '</span>' : '') +
-        summary + (!small && haul.exposed ? '<span>' + tip + '</span>' : ''))
+        summary + (!small && (supply || haul.exposed) ? '<span>' + (supply || tip) + '</span>' : ''))
     }
     if (this.radarTimer) setHidden(this.radarTimer, !!arena)
     if (this.bagQuick) setHidden(this.bagQuick, !!arena)

@@ -1,38 +1,69 @@
 import { worth } from '../cargo.js'
 import { kitValue } from '../kitCatalog.js'
 import { freightPay } from '../dispatch.js'
-import { setVia } from '../paths.js'
+import { measure, setVia } from '../paths.js'
 import { approachBox } from '../atlas.js'
 import { RAID_SECONDS } from '../simulation/timing.js'
 import { distance } from '../simulation/geometry.js'
 import { exitStatus } from '../basin.js'
-import { exits } from '../content/maps/index.js'
+import { currentMap, exits } from '../content/maps/index.js'
 import { evacuation } from '../content/raidBalance.js'
 
+// Only static waypoints from the public map. We do not inspect live AI
+// positions, patrol state, visibility through walls or the contents of a box.
+function atPatrolStop(pin) {
+  for (const route of currentMap.patrolRoutes)
+    for (const [x, z] of route)
+      if ((pin.x - x) ** 2 + (pin.z - z) ** 2 < 8 ** 2) return true
+  return false
+}
+
 // Offer one nearby, ordinary case for the first contract. Only use public
-// container state. Never inspect its contents, grade or assignment. Plan
-// once, respecting manual pins even when the user clears them immediately.
-export function guideFirstSearch(raid) {
+// container state. Pick another after closing a case if still short of
+// three items. Never inspect contents, grade, or the shipment assignment.
+export function guideFirstSearch(raid, searching = false) {
   const { p, firstSearch } = raid
   if (firstSearch === null) return
-  const stop = !p.haul || raid.arena || raid.practice || raid.trial || p.escape || p.searches ||
+  const stop = !p.haul || raid.arena || raid.practice || raid.trial || p.escape || p.searches >= 3 ||
+    p.haul.bonus || p.haul.level >= 2 || p.clock < RAID_SECONDS - 120 ||
     raid.profile.mission !== 0 || raid.routeChosen || raid.selectedExit || raid.via || raid.queue?.length ||
     (raid.waypoint && raid.waypoint !== firstSearch)
-  if (firstSearch) {
-    const box = raid.crates[firstSearch.boxId]
-    if (stop || raid.waypoint !== firstSearch || !box?.available || distance(p, box) > 100) cancelFirstSearch(raid)
+  if (stop) return cancelFirstSearch(raid)
+  if (searching) {
+    // Only a confirmed search can re-arm guidance. Closing a map pin by
+    // hand remains final, including while a 'take all' is in flight.
+    if (firstSearch && raid.waypoint === firstSearch) raid.waypoint = null
+    raid.firstSearch = undefined
     return
   }
-  if (stop || p.clock < RAID_SECONDS - 120) return
+  if (firstSearch) {
+    const box = raid.crates[firstSearch.boxId]
+    if (raid.waypoint !== firstSearch || !box?.available || distance(p, box) > 100) cancelFirstSearch(raid)
+    return
+  }
   raid.firstSearch = null
   const choices = raid.caseIndex.around(p, 90)
     .filter(c => c.available && !c.opened && !c.base && c.name !== '机密箱' && c.name !== '保险箱')
     .sort((a, b) => distance(p, a) - distance(p, b))
+  let fallback, limit = Infinity
   for (const box of choices.slice(0, 5)) {
+    if (distance(p, box) > limit + 3) break
     const pin = approachBox(raid, box)
-    if (!pin || (distance(p, pin) > 2 && !raid.nav.route(p, pin, undefined, 3500).length)) continue
-    return raid.waypoint = raid.firstSearch = pin
+    if (!pin) continue
+    if (distance(p, pin) <= 2) return raid.waypoint = raid.firstSearch = pin
+    const busy = atPatrolStop(pin)
+    if (busy && fallback) continue
+    const path = raid.nav.route(p, pin, undefined, 3500)
+    if (!path.length) continue
+    const length = measure(p, path).metres
+    if (length > limit) continue
+    if (!busy) return raid.waypoint = raid.firstSearch = pin
+    // Limit detours to about two seconds of walking. If there is no
+    // comparable alternative, keep the closest reachable box.
+    fallback = pin
+    limit = length + 8
   }
+  if (fallback) return raid.waypoint = raid.firstSearch = fallback
 }
 
 export function cancelFirstSearch(raid) {

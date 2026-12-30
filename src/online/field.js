@@ -236,7 +236,7 @@ export function createField(raid, send, info) {
     raid.updateNearby(true)
     raid.panel = !raid.arena && nearbyRelay(p, relays)
     if (snapshot.tick) {
-      guideFirstSearch(raid)
+      guideFirstSearch(raid, !!snapshot.search)
       guideExtraction(raid)
     }
   }
