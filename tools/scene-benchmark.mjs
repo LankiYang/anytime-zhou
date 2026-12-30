@@ -3,7 +3,8 @@
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
 import { readdir, readFile, mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { createReadStream } from 'node:fs'
@@ -25,18 +26,30 @@ const options = {
   passes: process.argv.includes('--passes'),
   mobile: process.argv.includes('--mobile'),
 }
-const js = (await build({
-  entryPoints: ['tools/scene-view.js'], bundle: true, minify: !process.env.PROFILE, target: 'chrome110',
-  write: false, banner: { js: header },
-})).outputFiles[0].contents
+// Both checkouts run this exact harness with the same published assets.
+// Only the imported game modules differ. Compare trusted local sources.
+const baseline = process.env.COMPARE_ROOT
+if (baseline) assert.ok(!process.env.PROFILE && !options.passes && !options.countOnly,
+  '同机逐帧对照需要正常绘制，不能与单独性能采样合用')
+const source = await readFile('tools/scene-view.js', 'utf8')
+async function compile(dir) {
+  const bundle = await build({
+    stdin: { contents: source, sourcefile: 'scene-view.js', resolveDir: resolve(dir, 'tools') },
+    bundle: true, minify: !process.env.PROFILE, target: 'chrome110', write: false, banner: { js: header },
+  })
+  return bundle.outputFiles[0].contents
+}
+const js = await compile('.')
+const previous = baseline && await compile(baseline)
 const server = createServer((req, res) => {
-  const path = new URL(req.url, 'http://localhost').pathname
+  const url = new URL(req.url, 'http://localhost')
+  const path = url.pathname
   if (path === '/') {
     res.writeHead(200, {'Content-Type':'text/html'})
-    res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><body style="margin:0"><canvas id="world"></canvas><script src="/bench.js"></script></body>')
+    res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><body style="margin:0"><canvas id="world"></canvas><script src="/bench.js' + (url.search === '?before' ? '?before' : '') + '"></script></body>')
   } else if (path === '/bench.js') {
     res.writeHead(200, {'Content-Type':'text/javascript'})
-    res.end(js)
+    res.end(previous && url.search === '?before' ? previous : js)
   } else if (/^\/assets\/[a-zA-Z0-9_.-]+$/.test(path)) {
     createReadStream(join(root,path)).on('error',()=>{ res.writeHead(404); res.end() }).pipe(res)
   } else { res.writeHead(404); res.end() }
@@ -51,14 +64,21 @@ try {
     headless:true, args: ['--disable-background-timer-throttling', '--no-proxy-server',
       ...(process.env.SOFTWARE_GL ? ['--enable-unsafe-swiftshader'] : [])],
   })
-  const page = await browser.newPage({...(options.mobile && {isMobile:true,hasTouch:true,userAgent:'Android Mobile'}),viewport:{ width:Number(process.env.WIDTH||1280),height:Number(process.env.HEIGHT||720) }})
   const errors = []
-  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack)})
-  page.on('console',msg=>{if (msg.type()==='error') console.error(msg.text().slice(0,300))})
-  await page.addInitScript(({quality,mobile}) => {
-    localStorage.setItem('spillway17.display.v1' + (mobile ? '.touch' : ''), JSON.stringify({quality}))
-  }, {quality: options.quality, mobile: options.mobile})
-  await page.goto('http://127.0.0.1:'+server.address().port)
+  async function open(query = '') {
+    const page = await browser.newPage({
+      ...(options.mobile && {isMobile:true,hasTouch:true,userAgent:'Android Mobile'}),
+      viewport:{ width:Number(process.env.WIDTH||1280),height:Number(process.env.HEIGHT||720) },
+    })
+    page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack)})
+    page.on('console',msg=>{if (msg.type()==='error') console.error(msg.text().slice(0,300))})
+    await page.addInitScript(({quality,mobile}) => {
+      localStorage.setItem('spillway17.display.v1' + (mobile ? '.touch' : ''), JSON.stringify({quality}))
+    }, {quality: options.quality, mobile: options.mobile})
+    await page.goto('http://127.0.0.1:'+server.address().port+'/'+query)
+    return page
+  }
+  const page = await open()
   let cdp
   if (process.env.PROFILE) {
     cdp = await page.context().newCDPSession(page)
@@ -67,21 +87,52 @@ try {
   }
   const summary = await page.evaluate(opts=>window.setupScene(opts), options)
   const scenes = []
-  for (const point of options.points) {
-    const result = await page.evaluate(index=>window.sceneAt(index),point)
+  const reference = baseline && await open('?before')
+  const comparison = reference && await reference.evaluate(opts=>window.setupScene(opts), options)
+  if (comparison) {
+    for (const key of ['renderer','profile','quality','width','height'])
+      assert.equal(comparison[key],summary[key],key)
+    comparison.scenes = []
+  }
+  async function save(result, side) {
     if (result.image) {
-      await writeFile(join(options.capture,'q'+options.quality+'-'+point+'.png'), Buffer.from(result.image,'base64'))
+      const dir = join(options.capture, side)
+      await mkdir(dir,{recursive:true})
+      await writeFile(join(dir,'q'+options.quality+'-'+result.index+'.png'), Buffer.from(result.image,'base64'))
       delete result.image
     }
-    scenes.push(result)
-    console.error(point, result.name, result.calls, result.triangles, result.medianMs || '')
+    console.error(side, result.index, result.name, result.calls, result.triangles, result.medianMs || '')
+    return result
+  }
+  for (const point of options.points) {
+    if (!reference) {
+      scenes.push(await save(await page.evaluate(index=>window.sceneAt(index),point), ''))
+      continue
+    }
+    const pages = [reference, page]
+    for (const view of pages)
+      await view.evaluate(index => { window.run = window.framesAt(index) }, point)
+    // Two warmup frames. Reverse which revision renders first on every
+    // sample, keeping shaders and scene resources resident on both pages.
+    for (let i = -2; i < options.frames; i++) {
+      for (let j = 0; j < 2; j++) {
+        const done = await pages[(i + j) & 1].evaluate(async () => (await window.run.next()).done)
+        assert.equal(done, false)
+      }
+    }
+    for (const view of pages) {
+      const { done, value } = await view.evaluate(() => window.run.next())
+      assert.ok(done)
+      if (view === reference) comparison.scenes.push(await save(value, 'before'))
+      else scenes.push(await save(value, 'after'))
+    }
   }
   if (cdp) {
     const { profile } = await cdp.send('Profiler.stop')
     await writeFile(process.env.PROFILE, JSON.stringify(profile))
   }
   if (errors.length) throw Error(errors.join('; '))
-  console.log(JSON.stringify({ ...summary, scenes }, null, 2))
+  console.log(JSON.stringify({ ...summary, scenes, comparison }, null, 2))
 } finally {
   await browser?.close()
   server.close()

@@ -72,7 +72,9 @@ window.setupScene = async ({ quality, frames, countOnly, detail, capture, pan, p
     prepare(...args)
     submissions.push(now()-t)
   }
-  window.sceneAt = async index => {
+  // Yield only after synchronization, outside the timed portion. A paired
+  // benchmark runs one pose on both pages before moving to the next pose.
+  window.framesAt = async function* (index) {
     const entry = entries[index]
     Object.assign(raid.p,{x:entry.x,z:entry.z,y:entry.y||0,yaw:entry.yaw,pitch:entry.pitch||0})
     raid.eyeHeight = raid.p.y
@@ -106,19 +108,29 @@ window.setupScene = async ({ quality, frames, countOnly, detail, capture, pan, p
       }
       if (i===frames-1 && capture && !countOnly) image=canvas.toDataURL().split(',')[1]
       await new Promise(requestAnimationFrame)
+      yield
     }
     if (gl.isContextLost()) throw Error('WebGL context lost')
     const breakdown=groups && Object.entries(groups).sort((a,b)=>b[1].triangles-a[1].triangles)
     groups=null
+    // percentile() sorts in place. Save the original frame order first.
+    const times = durations.map(f)
     return {
       index, name:entry.name, calls:median(calls), triangles:median(triangles),
-      ...(!countOnly && {firstMs,medianMs:f(median(durations)),updateMs:f(median(updates)),times:durations.map(f)}),
+      ...(!countOnly && {firstMs,medianMs:f(median(durations)),updateMs:f(median(updates)),times}),
       // This timer covers only CPU preparation of the static scene. The
       // count-only draw time includes CPU command submission but no GPU draw.
       submissionMs: f(median(submissions)), submissionP95: f(percentile(submissions, .95)),
       ...(countOnly && { cpuMs: f(median(durations)), cpuP95: f(percentile(durations,.95)) }),
       pass, breakdown, image,
     }
+  }
+  window.sceneAt = async index => {
+    const run = window.framesAt(index)
+    let step
+    do step = await run.next()
+    while (!step.done)
+    return step.value
   }
   const ext=gl.getExtension('WEBGL_debug_renderer_info')
   return {
