@@ -1,3 +1,7 @@
+import { worth } from '../cargo.js'
+import { kitValue } from '../kitCatalog.js'
+import { freightPay } from '../dispatch.js'
+import { setVia } from '../paths.js'
 import { approachBox } from '../atlas.js'
 import { RAID_SECONDS } from '../simulation/timing.js'
 import { distance } from '../simulation/geometry.js'
@@ -64,6 +68,33 @@ export function guideExtraction(raid) {
   const exit = nearestExit(p, raid.power)
   if (!exit) return
   raid.selectedExit = raid.autoExit = exit
+  return exit
+}
+
+// Compare a voluntary exit now with getting this loadout to an open exit.
+// Secured cargo is kept either way. Loans never belong to the player.
+// Only include the freight premium when proposing the designated exit.
+export function returnOffer(self) {
+  if (!self?.haul || self.escape) return null
+  const exit = nearestExit({ ...self, clock: self.remaining }, self.power)
+  if (!exit) return null
+  const gear = self.relief ? { ...self.gear, sidearm: 0 } : self.gear
+  const cargo = kitValue(gear) + worth(self.bag, self.layout.bag)
+  const bonus = self.haul.cash - self.haul.freight + freightPay({ ...self, departed: exit.id }, true)
+  return { id: exit.id, metres: Math.round(distance(self, exit)), cargo, bonus }
+}
+
+// This is an explicit shortcut. Keep the previous course intact if the
+// offered exit has closed while the menu was visible.
+export function chooseReturn(raid, id) {
+  const exit = exits.find(e => e.id === id)
+  if (!exit || !raid.p.haul || raid.arena || raid.practice || raid.trial ||
+      raid.p.escape || exitStatus(exit, raid.p, raid.power)) return null
+  cancelFirstSearch(raid)
+  setVia(raid, [])
+  raid.waypoint = raid.autoExit = null
+  raid.routeChosen = true
+  raid.selectedExit = exit
   return exit
 }
 

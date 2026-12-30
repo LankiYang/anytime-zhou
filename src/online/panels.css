@@ -189,6 +189,20 @@
   max-width: 40em;
   overflow-wrap: anywhere;
 }
+#online-panel .rp-return:not([hidden]) {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: .5em;
+  margin-top: .9em;
+  color: var(--rp-gold);
+}
+#online-panel .rp-direct {
+  color: var(--rp-aqua);
+  border-color: #66c9f096;
+  min-height: 38px;
+  padding: .55em 1em;
+}
 #online-panel .rp-performance {
   margin-top: 1em;
   font-size: max(11px, .86em);

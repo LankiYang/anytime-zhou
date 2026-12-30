@@ -15,6 +15,7 @@ import { HUD, el, clock } from '../hud.js'
 import { bindMap } from '../mapControls.js'
 import { drawMenu } from '../menu.js'
 import { layerOf, minMapZoom } from '../atlas.js'
+import { chooseReturn } from './raidGuide.js'
 import { createPanels } from './panels.js'
 import { createStage } from '../stage.js'
 import { createField } from './field.js'
@@ -92,6 +93,13 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
     play,
     reconnect: () => join(true),
     abandon: () => send('abandon'),
+    returnToExit(id) {
+      if (!ready || !client || snapshot?.finished || graphicsLost()) return
+      const exit = chooseReturn(raid, id)
+      if (!exit) return info('撤离条件已变化，请重新查看地图')
+      play()
+      info('已标记 ' + exit.id + ' 点 · ' + exit.name)
+    },
     again: () => {
       if (!client?.again()) location.reload()
     },

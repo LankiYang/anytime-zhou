@@ -23,6 +23,7 @@ const bundle = await build({
     window.events = []
     let seq = 0
     const panel = createPanels(document.getElementById('online-panel'), {
+      returnToExit(id) { window.exitHint = id },
       send(type, fields) { window.events.push({type, fields}); return ++seq },
     })
     window.actionMenu = frame => panel.show('pause', frame, {
@@ -155,6 +156,20 @@ try {
     assert.equal(used.haul.cash, 6500)
     assert.ok(used.reload > 0)
     assert.ok(await reload.isDisabled())
+    await page.evaluate(s => window.actionMenu(s), other.read())
+    const hint = await visibleControl('[data-room-action="returnExit"]')
+    assert.match(await page.locator('.rp-return').innerText(), /9,080.*6,500.*直线/s)
+    await shot('return')
+    const exitId = await hint.getAttribute('data-exit')
+    const abandon = await visibleControl('[data-room-action="abandon"]')
+    if (touch) await abandon.tap()
+    else await abandon.click()
+    await visibleControl('[data-room-action="confirm"]')
+    await visibleControl('[data-room-action="cancel"]')
+    await visibleControl('[data-room-action="returnExit"]')
+    if (touch) await hint.tap()
+    else await hint.click()
+    assert.equal(await page.evaluate(() => window.exitHint), exitId)
     other.send('abandon')
     loss.step()
     await show(other.read())

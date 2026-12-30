@@ -9,7 +9,7 @@ import { registerSearch } from '../src/simulation/room/inventory.js'
 import { EXIT_SECONDS, TICK_HZ } from '../src/simulation/timing.js'
 import { raidProgress } from '../src/rules.js'
 import { freightPay, tallyPay } from '../src/dispatch.js'
-import { guideExtraction, nearestExit, nextAward } from '../src/online/raidGuide.js'
+import { chooseReturn, guideExtraction, nearestExit, nextAward, returnOffer } from '../src/online/raidGuide.js'
 import { exits } from '../src/content/maps/index.js'
 import { exitStatus } from '../src/basin.js'
 
@@ -376,4 +376,32 @@ test('安全箱已满时不推荐保护，整箱只推荐当前武器适用的�
   self.secured = Array(4).fill('drive')
   self.layout.secured = Array.from({ length: 4 }, (_, i) => ({ zone: 'safe', x: i % 2, y: i >> 1, brought: true }))
   assert.deepEqual(lootChoices(self).map(c => c.id), ['ammo556_3'])
+})
+
+test('行动菜单就近撤离的估算扣除安全箱和借用枪，按实际出口计算货运，点击才替换路线', () => {
+  const { start, step } = shortRaid()
+  const a = start()
+  const { self } = supply(step, a)
+  const { self: packed } = act(step, a, 'secure', { inventory: self.inventory, index: self.bag.indexOf('drive') })
+  const offer = returnOffer(packed)
+  assert.equal(offer.cargo, 2600 + 29680 - 18600)
+  assert.equal(offer.bonus, 7400)
+  assert.equal(returnOffer({ ...packed, gear: { sidearm: 1 }, relief: true }).cargo, 29680 - 18600)
+  assert.equal(returnOffer({ ...packed, haul: null }), null)
+  assert.equal(returnOffer({ ...packed, escape: 2 }), null)
+  for (const destination of ['other', offer.id]) {
+    const delivering = { ...packed, shipments: 3, dispatch: { ...packed.dispatch, destination, premium: 2100 },
+      haul: { ...packed.haul, cash: 7400 + tallyPay + 2100, freight: tallyPay + 2100 } }
+    assert.equal(returnOffer(delivering).bonus, 7400 + tallyPay + (destination === offer.id ? 2100 : 0))
+  }
+  const raid = { p: { ...packed, clock: packed.remaining }, power: -1, via: {}, waypoint: {}, queue: [{}] }
+  const first = structuredClone(raid)
+  assert.equal(chooseReturn(raid, 'E'), null)
+  assert.deepEqual(raid, first)
+  assert.equal(chooseReturn(raid, offer.id).id, offer.id)
+  assert.equal(raid.selectedExit.id, offer.id)
+  assert.equal(raid.via, null)
+  assert.equal(raid.waypoint, null)
+  assert.equal(raid.routeChosen, true)
+  assert.deepEqual(raid.queue, [])
 })

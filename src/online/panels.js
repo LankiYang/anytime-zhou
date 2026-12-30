@@ -1,5 +1,5 @@
 import { lootChoices } from './lootChoices.js'
-import { nextAward } from './raidGuide.js'
+import { nextAward, returnOffer } from './raidGuide.js'
 import { ammunition, boxRounds } from '../content/ammunition.js'
 import { fitsAmmo } from '../simulation/ammo.js'
 import { gameMark } from '../branding.js'
@@ -127,7 +127,10 @@ function welcome(mode, info) {
       <div class="rp-overline">随时随地搜打撤　　<span data-rp="area"></span></div>
       <h1>${title}</h1>
       <p data-rp="message" role="status"></p>
-      ${paused ? performanceNote(info) : ''}
+      ${paused ? `<div class="rp-return" data-rp="return" hidden>
+        <span data-rp="at-risk"></span>
+        ${action('returnExit', '', 'rp-direct')}
+      </div>` + performanceNote(info) : ''}
       ${mode === 'waiting' ? '<div class="rp-keys">'+playHints()+'</div>' : ''}
     </div>
     <div class="rp-actions" data-rp="controls">
@@ -390,7 +393,7 @@ function fieldMap(p) {
 
 // Keep command state outside of snapshots. Rendering new movement frames must
 // not replace a button under a held pointer or reset scrolling.
-export function createPanels(root, { send, play, show: navigate, reconnect, abandon, lobby, again }) {
+export function createPanels(root, { send, play, show: navigate, reconnect, abandon, lobby, again, returnToExit }) {
   let mode, snapshot, context, picked, request, batch, hint, revision, source, shown, closeQueued
   let lastTap, gun, releaseInspector, discovery, emptied
   const packing = bindRaidPacking(root, {
@@ -799,6 +802,17 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
       disconnected: '连接已断开，请尽快重新连接。',
       pause: context.ranked ? '排位仍在进行，离开对局将按弃赛扣分。' : '对局仍在继续，注意剩余时间。',
     }
+    if (mode === 'pause' && returnToExit) {
+      const offer = returnOffer(self)
+      $('return').hidden = !offer
+      if (offer) {
+        text('at-risk', '可保住装备与背包 ' + num(offer.cargo) + (offer.bonus ? '　另领奖金 +' + num(offer.bonus) : ''))
+        const direct = button('returnExit')
+        const label = '改走 ' + offer.id + ' 点 · 直线 ' + offer.metres + ' m'
+        if (direct.textContent !== label) direct.textContent = label
+        direct.dataset.exit = offer.id
+      }
+    }
     if (mode === 'disconnected') button('reconnect').hidden = !context.canReconnect
     text('message', context.message || defaults[mode])
   }
@@ -896,6 +910,9 @@ export function createPanels(root, { send, play, show: navigate, reconnect, aban
         return
       case 'play':
         return play()
+      case 'returnExit':
+        if (mode === 'pause' && !$('return').hidden) returnToExit?.(button('returnExit').dataset.exit)
+        return
       case 'reconnect':
         return reconnect()
       case 'again':
