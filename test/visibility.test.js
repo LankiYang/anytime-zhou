@@ -150,6 +150,34 @@ test('同一城市批次内实例个数不变但成员变化时更新矩阵', ()
   assert.deepEqual(values(group.children[0]), [1])
 })
 
+test('室内地板的建筑坐标、遮蔽图位置和材质编号随可见实例一起移动，返回远景后完整恢复', () => {
+  const mesh = cell([[-11, 0, -10], [0, 0, -10], [11, 0, -10]])
+  const records = [[-11, -10, 4, 1], [0, -10, 12, 6], [11, -10, 8, 2]]
+  mesh.geometry = shape.clone()
+  mesh.geometry.setAttribute('floorInfo', new InstancedBufferAttribute(new Float32Array(records.flat()), 4))
+  const clip = staticVisibility()
+  const camera = new PerspectiveCamera(68, 1, 0.1, 100)
+  const group = new Group()
+  const submit = batchCells([mesh], group)
+  const packed = group.children[0]
+  function draw(x, z, selected) {
+    camera.position.set(x, 0, z)
+    camera.updateMatrixWorld()
+    clip.begin(camera)
+    submit(camera, null, clip)
+    assert.deepEqual(values(packed), selected.map(i => records[i][0]))
+    const info = packed.geometry.attributes.floorInfo
+    assert.deepEqual([...info.array.subarray(0, 4 * packed.count)], selected.flatMap(i => records[i]))
+    return info.version
+  }
+  const version = draw(0, 0, [1])
+  assert.equal(draw(0, 0, [1]), version)
+  assert.ok(draw(11, 0, [2]) > version)
+  draw(-11, 0, [0])
+  draw(0, 40, [0, 1, 2])
+  draw(11, 0, [2])
+})
+
 test('整组入镜时跳过逐实例裁剪，再从边缘回到正面能恢复原矩阵、颜色和尾页', () => {
   for (const n of [1, 32, 33, 64, 67]) {
     const centers = Array.from({ length: n }, (_, i) => [i + 1, 0, -110])

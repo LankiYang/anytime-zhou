@@ -100,7 +100,9 @@ function instances(mesh, wind) {
   const g = mesh.geometry
   const grass = g.attributes.patchOrigin
   const count = grass ? g.instanceCount : mesh.count
-  const attributes = grass ? [grass, g.attributes.lean] : [mesh.instanceMatrix, mesh.instanceColor]
+  // Each building cell owns a distinct slab geometry. Its contact atlas,
+  // pattern origin and surface type are indexed by the same instance ID.
+  const attributes = grass ? [grass, g.attributes.lean] : [mesh.instanceMatrix, mesh.instanceColor, g.attributes.floorInfo]
   return {
     wind,
     attributes: attributes.filter(Boolean).map(attr => ({
