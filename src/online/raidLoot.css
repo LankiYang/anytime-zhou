@@ -340,3 +340,22 @@
   #online-panel .rp-pickup small { flex-direction: column; }
   #online-panel .rp-pickup .rp-button { min-height: 38px; font-size: 1.08em; }
 }
+
+/* Keep both actions within reach on short touch screens without moving
+   the container controls when the last item is collected. */
+@media (orientation: landscape) and (max-height: 380px),
+       (orientation: portrait) and (max-height: 740px) {
+  #online-panel .rp-source-foot { flex-direction: row; gap: .34em; padding: .32em; }
+  #online-panel .rp-source-foot .rp-button { flex: 1; padding: 0; }
+  #online-panel .rp-box:has(.rp-after:not([hidden])) { padding: .32em; }
+  #online-panel .rp-after > strong { display: none; }
+  #online-panel .rp-after { gap: .35em; }
+  #online-panel .rp-pickup { padding: .28em; gap: .17em .4em; }
+  #online-panel .rp-pickup small { line-height: 1.28; }
+}
+@media (orientation: landscape) and (max-height: 380px) {
+  #online-panel .rp-pickup { grid-template-columns: 2.65em minmax(0, 1fr) 7.9em; }
+  #online-panel .rp-pickup > div:first-child { height: 2.65em; }
+  #online-panel .rp-pickup small { grid-column: 1 / -1; }
+  #online-panel .rp-pickup .rp-button { grid-row: 1; }
+}

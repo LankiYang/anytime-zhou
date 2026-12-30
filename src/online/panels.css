@@ -1047,3 +1047,9 @@
   #online-panel .rp-results .rp-result-foot { padding: .7em 0; gap: .5em; }
   #online-panel .rp-results .rp-result-foot .rp-button { min-width: 0; padding: .6em .75em; }
 }
+
+@media (max-width: 380px) {
+  #online-panel .rp-header { gap: .72em; }
+  #online-panel .rp-header > :is(b, strong) { white-space: nowrap; }
+  #online-panel .rp-header > b + span:not(.rp-seat) { display: none; }
+}

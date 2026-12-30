@@ -44,7 +44,10 @@ const browser = await chromium.launch(process.env.CHROME_PATH
   ? { executablePath: process.env.CHROME_PATH }
   : { channel: 'chrome' })
 try {
-  for (const [width, height, device] of [[1440, 810, 'desktop'], [844, 390, 'mobile'], [390, 844, 'mobile']]) {
+  const screens = [[1440, 810, 'desktop'], [844, 390, 'mobile'], [390, 844, 'mobile']]
+  if (process.argv.includes('--small'))
+    screens.push([667, 375, 'mobile'], [360, 740, 'mobile'], [320, 568, 'mobile'], [568, 320, 'mobile'])
+  for (const [width, height, device] of screens) {
     const touch = device === 'mobile'
     const page = await browser.newPage({ viewport: { width, height }, isMobile: touch, hasTouch: touch })
     page.setDefaultTimeout(30000)
@@ -69,6 +72,17 @@ try {
       assert.ok(rect.x >= -1 && rect.y >= -1 && rect.x + rect.width <= width + 1 && rect.y + rect.height <= height + 1,
         width + ' ' + selector + ' ' + JSON.stringify(rect))
       return el
+    }
+    // Playwright scrolls a clipped control into view before a tap. Check the
+    // actual hit area first so the second action isn't below the fold.
+    const readyToTap = async control => {
+      const blocked = await control.evaluate(el => {
+        const { left, right, top, bottom } = el.getBoundingClientRect()
+        const x = (left + right) / 2
+        return [top + 2, (top + bottom) / 2, bottom - 2].find(y =>
+          !el.contains(document.elementFromPoint(x, y)))
+      })
+      assert.equal(blocked, undefined, width + ' ' + await control.innerText() + ' 被遮挡，y=' + blocked)
     }
     const { start, step, room } = shortRaid({ exit: true })
     const player = start()
@@ -104,6 +118,8 @@ try {
     const reload = await visibleControl('[data-action="use"]')
     assert.match(await page.locator('.rp-after').innerText(), /加密硬盘.*失利仍保留.*奖金不变.*1 级 → 3 级弹/s)
     assert.ok(await page.locator('.rp-after').evaluate(e => e.scrollWidth <= e.clientWidth + 1))
+    await readyToTap(protect)
+    await readyToTap(reload)
     await shot('packed')
     if (touch) {
       const next = await visibleControl('.rp-goal')
@@ -115,6 +131,9 @@ try {
     }
     step(EXIT_SECONDS * TICK_HZ - room.tick)
     await show(player.read())
+    assert.ok(await page.locator('.rp-header').evaluate(header =>
+      header.scrollWidth <= header.clientWidth && [...header.querySelectorAll('b, strong')].every(el =>
+        el.clientHeight <= 1.6 * parseFloat(getComputedStyle(el).fontSize))), width + ' 战报标题应保持在一行')
     await shot('exit')
     const report = page.locator('.rp-results')
     assert.match(await report.innerText(), /撤离成功.*带出奖励.*合约.*29,680.*7,400/s)
@@ -151,6 +170,7 @@ try {
     assert.ok(await protect.isDisabled())
     assert.ok(Math.abs(before.y - (await reload.boundingBox()).y) < 1, '保护物资后换弹按钮不能跳到手指下')
     assert.match(await page.locator('.rp-after').innerText(), /撤离奖金 −900/)
+    await readyToTap(reload)
     await shot('choice')
     const used = await operate(reload, 'use')
     assert.equal(used.haul.cash, 6500)
