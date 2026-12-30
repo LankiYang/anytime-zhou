@@ -22,6 +22,7 @@ const timed = ms => software ? Math.max(60000, ms * 2) : ms
 const quality = Number(process.env.QA_QUALITY)
 if (process.env.QA_QUALITY) assert.ok([25, 50, 100].includes(quality))
 const graphics = process.argv.includes('--graphics')
+const traceInput = process.argv.includes('--trace-input')
 const shot = folder + (mobile ? 'mobile-' : '')
 const origin = 'http://127.0.0.1:15544'
 const toy = { id: '12345678', origins: [origin], secret: randomUUID() }
@@ -96,11 +97,18 @@ try {
       if (r.status() >= 400) console.log('HTTP', r.url().slice(0, 100), r.status())
     })
     page.on('console', (msg) => {
+      if (traceInput && msg.text().startsWith('[bag]')) console.log(msg.text())
       if (msg.type() === 'error') console.log(msg.text().slice(0, 200))
       if (msg.type() === 'error' && /shader error|GL_INVALID/i.test(msg.text())) errors.push(msg.text().slice(0, 200))
     })
 
-    page.on('websocket', (ws) => matches.push(new URL(ws.url()).pathname))
+    page.on('websocket', (ws) => {
+      const number = matches.push(new URL(ws.url()).pathname)
+      if (traceInput) {
+        console.log('[bag] socket opened', number)
+        ws.on('close', () => console.log('[bag] socket closed', number))
+      }
+    })
     await page.exposeFunction('readSave', () => cloud)
     await page.exposeFunction('writeSave', (items) => {
       cloud = { ...cloud, ...items }
@@ -278,6 +286,27 @@ globalThis.toy={
   assert.deepEqual(errors, [])
   console.log('PASS context restored without reconnect')
   const session = await page.context().newCDPSession(page)
+  if (traceInput) await page.evaluate(() => {
+    // Observe only this test's Tab events. Never record names, ticket URLs
+    // or inventory contents. A late input and a reclosed panel look alike
+    // to waitForSelector(), so record both delivery and synchronous effects.
+    const panel = document.getElementById('online-panel')
+    const hud = document.getElementById('hud')
+    const mode = () => panel.dataset.mode || (hud.hidden ? 'hidden' : 'play')
+    const now = () => Math.round(performance.now())
+    const log = (...args) => console.log('[bag]', now(), ...args)
+    let before, count = 0
+    window.addEventListener('keydown', e => {
+      if (e.code === 'Tab') before = mode()
+    }, true)
+    window.addEventListener('keydown', e => {
+      if (e.code === 'Tab') log('key', ++count, before, mode(), e.defaultPrevented, e.repeat,
+        e.target.tagName, 'latency', Math.round(performance.now() - e.timeStamp))
+    })
+    const events = new MutationObserver(() => log('mode', mode()))
+    events.observe(panel, { attributes: true, attributeFilter: ['data-mode'] })
+    document.addEventListener('pointerlockchange', () => log('pointer', !!document.pointerLockElement, mode()))
+  })
   for (let pass = 0; pass < 3; pass++) {
     for (let cycle = 0; cycle < 8; cycle++) {
       await page.keyboard.press('Tab')
