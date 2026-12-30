@@ -7,7 +7,9 @@ import { command, isCommand } from '../src/simulation/protocol.js'
 import { gatherLoot, advanceSearch, openContainer } from '../src/simulation/loot.js'
 import { registerSearch } from '../src/simulation/room/inventory.js'
 import { EXIT_SECONDS, TICK_HZ } from '../src/simulation/timing.js'
-import { raidProgress } from '../src/rules.js'
+import { raidProgress, sell } from '../src/rules.js'
+import { loadProfile } from '../src/application/profile.js'
+import { applyKit, kitQuote, outfit } from '../src/kit.js'
 import { freightPay, tallyPay } from '../src/dispatch.js'
 import { chooseReturn, guideExtraction, nearestExit, nextAward, returnOffer } from '../src/online/raidGuide.js'
 import { exits } from '../src/content/maps/index.js'
@@ -404,4 +406,75 @@ test('行动菜单就近撤离的估算扣除安全箱和借用枪，按实际�
   assert.equal(raid.waypoint, null)
   assert.equal(raid.routeChosen, true)
   assert.deepEqual(raid.queue, [])
+})
+
+test('同一新档失利、回收保住的货、重新配装，再连续交付搜集与击败合约', () => {
+  // Reload as another lobby session would. Do not reuse a simulation actor,
+  // grant credits or mark missions complete from outside the room.
+  const reload = q => loadProfile(JSON.parse(JSON.stringify(q))).profile
+  const first = shortRaid()
+  const a = first.start()
+  const plan = outfit(a.read().self)
+  const opening = a.profile.credits
+  const { self } = supply(first.step, a)
+  act(first.step, a, 'secure', { inventory: self.inventory, index: self.bag.indexOf('drive') })
+  const loss = act(first.step, a, 'abandon').result
+  assert.deepEqual(loss.found, ['drive'])
+  assert.equal(loss.bonus, undefined)
+  const q = reload(a.profile)
+  assert.deepEqual([q.runs, q.wins, q.mission, q.gear.weapon, q.credits], [1, 0, 0, 0, opening])
+  assert.equal(q.stash.filter(id => id === 'drive').length, 1)
+  const sold = sell(q, q.stash.indexOf('drive'))
+  assert.equal(sold, loss.value)
+  const ticket = kitQuote(q, plan)
+  assert.ok(ticket.cost > 0 && ticket.ready)
+  assert.ok(applyKit(q, plan, ticket))
+  assert.equal(applyKit(q, plan, ticket), false)
+  const restocked = opening + sold - ticket.cost
+  assert.equal(q.credits, restocked)
+
+  const second = shortRaid({ exit: true })
+  const b = second.start('A', reload(q))
+  assert.equal(b.read().self.gear.weapon, 1)
+  const recovered = supply(second.step, b).self
+  assert.equal(recovered.haul.safe, 0)
+  assert.equal(recovered.haul.bonus, 6500)
+  second.step(EXIT_SECONDS * TICK_HZ - second.room.tick)
+  const cargo = b.read().result
+  assert.equal(cargo.netValue, cargo.value + recovered.haul.cash)
+  assert.equal(cargo.nextMission, 1)
+  assert.equal(b.profile.credits, restocked + recovered.haul.cash)
+  assert.equal(b.profile.stash.filter(id => id === 'drive').length, 1)
+
+  const third = shortRaid({ exit: true })
+  const c = third.start('A', reload(b.profile))
+  const foes = [32.7, 30.7].map((z, i) => third.start('foe' + i, undefined, { x: 0, z, yaw: Math.PI, y: 0 }))
+  const before = supply(third.step, c).self.haul
+  assert.equal(before.progress, 0)
+  assert.equal(before.bonus, 0)
+  act(third.step, c, 'close')
+  for (const [index, foe] of foes.entries()) {
+    for (let n = 0; n < 6 && !foe.read().finished; n++) {
+      act(third.step, c, 'fire', { yaw: 0, pitch: index ? -0.125 : -0.25 })
+      third.step(8)
+    }
+    assert.equal(foe.read().result?.reason, 'eliminated')
+    assert.equal(c.read().self.haul.progress, index + 1)
+  }
+  const earned = c.read().self.haul
+  assert.equal(earned.bonus, 12500)
+  assert.equal(earned.bounty, 1800)
+  assert.equal(c.profile.credits, b.profile.credits)
+  third.step(EXIT_SECONDS * TICK_HZ - third.room.tick)
+  const fight = c.read().result
+  assert.equal(fight.nextMission, 2)
+  assert.equal(fight.netValue, fight.value + earned.cash)
+  assert.equal(fight.award + fight.bounty + fight.bonus, earned.cash)
+  const after = reload(c.profile)
+  assert.deepEqual([after.runs, after.wins, after.kills, after.mission], [3, 2, 2, 2])
+  assert.equal(after.credits, restocked + recovered.haul.cash + earned.cash)
+  assert.equal(after.stash.filter(id => id === 'drive').length, 2)
+  assert.equal(new Set([loss.runId, cargo.runId, fight.runId]).size, 3)
+  assert.deepEqual(second.room.connect('A').read().result, cargo)
+  assert.equal(after.pending, undefined)
 })
