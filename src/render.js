@@ -7,7 +7,7 @@ import { daylight } from './daylight.js'
 import { gestureShutter } from './gestureShutter.js'
 import { readLevels } from './lod.js'
 import { HIGH_QUALITY, LOW_QUALITY, MINIMAL_QUALITY, adaptiveResolution, renderBudget } from './graphics.js'
-import { characterSource } from './content/characters.js'
+import { lobbyMaterials, battleMaterials, lobbyModels, battleModels, firMaps } from './sceneFiles.js'
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
@@ -46,29 +46,9 @@ export async function loadAssets(progress, includeSurvey = true, { lobbyOnly = f
     })
   // The dedicated network lobby only renders the hangar. Its match opens
   // a separate document and reuses these textures and models from HTTP cache.
-  const characters = [...new Set(characterSource.map((c) => c.model))]
   for (const name of interiorOnly
     ? ['concrete_wall_004', 'concrete_slab_wall_02', 'green_metal_rust', 'plywood']
-    : lobbyOnly
-    ? ['metal_plate', 'concrete_floor_worn_02', 'fabric_leather_02']
-    : [
-        'asphalt_02',
-        'withered_grass',
-        'dry_ground_01',
-        'rocky_terrain_02',
-        'sandstone_blocks_04',
-        'cobblestone_square',
-        'concrete_wall_004',
-        'concrete_slab_wall_02',
-        'concrete_floor_worn_02',
-        'rock_face_03',
-        'sandy_gravel',
-        'rusty_painted_metal',
-        'green_metal_rust',
-        'fabric_leather_02',
-        'plywood',
-        'metal_plate',
-      ]) {
+    : lobbyOnly ? lobbyMaterials : battleMaterials) {
     for (const suffix of ['', '_n'])
       if (!maps[name + suffix])
         job(() => textures.loadAsync(url(name + suffix + '.jpg')), (map) => {
@@ -78,25 +58,7 @@ export async function loadAssets(progress, includeSurvey = true, { lobbyOnly = f
           maps[name + suffix] = map
         })
   }
-  for (const name of interiorOnly ? [] : lobbyOnly
-    ? [...characters, 'escort-rig', 'wooden_military_crate']
-    : [
-        ...characters,
-        'escort-rig',
-        'wooden_military_crate',
-        'wooden_crate_01',
-        'concrete_road_barrier',
-        'namaqualand_rocks_01',
-        'island_tree_01',
-        'island_tree_02',
-        'namaqualand_boulder_04',
-        'namaqualand_cliff_01',
-        'shrub_02',
-        'grass_medium_02',
-        'shrub_03',
-        'portable_generator',
-        'power_box_01',
-      ]) {
+  for (const name of interiorOnly ? [] : lobbyOnly ? lobbyModels : battleModels) {
     if (models[name]) continue
     job(() => gltf.loadAsync(url(name + '.glb')), (g) => {
       models[name] = g.scene
@@ -110,9 +72,7 @@ export async function loadAssets(progress, includeSurvey = true, { lobbyOnly = f
       })
     })
   }
-  for (const name of lobbyOnly || interiorOnly
-    ? []
-    : ['fir_tree_01_twig_diff', 'fir_tree_01_twig_alpha', 'fir_tree_01_bark_diff']) {
+  for (const name of lobbyOnly || interiorOnly ? [] : firMaps) {
     job(() => textures.loadAsync(url(name + '.jpg')), (map) => {
       map.wrapS = map.wrapT = T.RepeatWrapping
       map.anisotropy = graphicsProfile.anisotropy

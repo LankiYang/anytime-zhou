@@ -34,7 +34,7 @@ import { nav, markup, self, locked } from './lobbyViews.js'
 import { queueClock, announceMatch } from './queue.js'
 import { rememberDesign, interruptedDesign } from './interruptedDesign.js'
 import { lobbyStage } from './lobbyStage.js'
-import { bindPreload } from './preload.js'
+import { bindPreload, queuePreload } from './preload.js'
 import { request } from './api.js'
 import { purchaseIds } from '../application/procurement.js'
 import {
@@ -291,6 +291,7 @@ export async function startLobby({ canvas, info, sound, initial }) {
   function launch(id = model.data.room?.matchId, fromQueue = false) {
     if (!id || redirect) return
     redirect = true
+    queuePreload(false)
     record('matched', '', {mode:model.data.room?.mode === 'duel' ? 'duel' : 'raid',game:id})
     clearTimeout(timer)
     syncQueue(null)
@@ -414,6 +415,7 @@ export async function startLobby({ canvas, info, sound, initial }) {
     crew.receive(data)
     checkpoint(data)
     if (!self(data)?.ready || data.user?.id !== old.user?.id) armedRoom = ''
+    queuePreload(model.queued && armedRoom && armedRoom === data.room.code)
     if (data.room?.phase === 'loading' && armedRoom === data.room.code) return launch()
     // Don't replace input fields on an unchanged heartbeat.
     // Keep the orbit surface, keyboard focus and scroll position while queue counters tick.
