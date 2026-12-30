@@ -1,4 +1,4 @@
-import { framePacer } from '../framePacing.js'
+import { framePacer, MENU_FRAME_MS } from '../framePacing.js'
 import { interruptLoot, watchGraphics, roomWatchdog, yieldRoomTasks } from './raidRecovery.js'
 import { graphicsRetry } from '../device.js'
 import { MINIMAL_QUALITY, recoveryQuality } from '../graphics.js'
@@ -480,8 +480,9 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
     },
   })
   function frame(now) {
+    const start = performance.now()
     if (!guest && ready && client && !snapshot.finished) {
-      const status = roomStatus(performance.now(), latest)
+      const status = roomStatus(start, latest)
       if (status === 'wait') {
         const stale = latest
         return yieldRoomTasks(
@@ -499,12 +500,14 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
       const tick = snapshot.tick + Math.min(8, (Math.max(0, now - latest) * TICK_HZ) / 1000)
       paintDial(el('ops'), d, (j) => dialPhase(d, j, tick))
     }
-    if (!graphicsLost() && !document.hidden && (redraw || (live && (interactive || now - lastDraw > (inspecting ? 30 : 83))))) {
+    if (!graphicsLost() && !document.hidden && (redraw || (live && (interactive || now - lastDraw > (inspecting ? 30 : MENU_FRAME_MS))))) {
       const dt = Math.max(0.00001, Math.min(0.12, (now - stamp) * 0.001))
       stamp = now
-      const draw = pacer.available()
+      const menu = state.page === 'pause' || state.page === 'settings'
+      const draw = pacer.available(menu ? start : undefined)
       const present = draw && !inspecting
-      if (draw && live && interactive) render.trackFrame((now - lastDraw) / 1000)
+      // Exclude the time spent in menus from resolution scaling on return.
+      if (draw && live && interactive && !redraw) render.trackFrame((now - lastDraw) / 1000)
       const peers = field.frame(dt, now, live, present)
       if (present) arenaVisuals.update(raid.arena, raid.p, raid.time)
       if (interactive) {
@@ -528,7 +531,7 @@ export async function startOnline({ canvas, sound, info, seat, guest = null }) {
           }
           inventoryStage.draw(Math.max(dt, Math.min(0.12, (now - lastDraw) / 1000)))
         } else render.draw()
-        pacer.submitted()
+        pacer.submitted(start)
         lastDraw = now
         redraw = false
       }

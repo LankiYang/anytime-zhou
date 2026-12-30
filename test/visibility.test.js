@@ -311,6 +311,60 @@ test('GPU 拥堵时只允许两帧排队，不等待驱动，丢失上下文后�
   assert.deepEqual(removed,[1])
 })
 
+test('暂停和设置先排空后台帧，仅在上一帧很慢时为菜单输入让出一次时间', () => {
+  const events = new EventTarget()
+  let id = 0, done = 0
+  const deleted = []
+  const gate = framePacer({
+    TIMEOUT_EXPIRED: 0, SYNC_GPU_COMMANDS_COMPLETE: 1,
+    fenceSync: () => ++id,
+    clientWaitSync: (fence, flags, wait) => {
+      assert.equal(wait, 0)
+      return Number(fence <= done)
+    },
+    deleteSync: fence => deleted.push(fence),
+  }, events)
+  gate.submitted(0)
+  gate.submitted(10)
+  done = 1
+  assert.equal(gate.available(40), false)
+  assert.deepEqual(deleted, [1])
+  done = 2
+  assert.equal(gate.available(96), true)
+  assert.deepEqual(deleted, [1, 2])
+  gate.submitted(96)
+  done = 3
+  assert.equal(gate.available(180), true)
+  gate.submitted(180)
+  assert.equal(gate.available(800), false)
+  done = 4
+  assert.equal(gate.available(1200), false)
+  assert.equal(gate.available(1370), false)
+  assert.equal(gate.available(1450), true)
+  gate.submitted(1450)
+  done = 5
+  assert.equal(gate.available(1800), false)
+  assert.equal(gate.available(), true)
+  gate.submitted(1801)
+  done = 6
+  assert.equal(gate.available(2600), false)
+  events.dispatchEvent(new Event('webglcontextlost'))
+  assert.equal(gate.available(2601), true)
+})
+
+test('没有可用栅栏的菜单也能从慢帧恢复，正常帧和返回游戏不增加等待', () => {
+  const gate = framePacer({}, new EventTarget())
+  gate.submitted(10)
+  assert.equal(gate.available(210), false)
+  assert.equal(gate.available(310), true)
+  gate.submitted(310)
+  assert.equal(gate.available(409), true)
+  gate.submitted(409)
+  assert.equal(gate.available(2500), false)
+  assert.equal(gate.available(), true)
+  assert.equal(gate.available(2510), true)
+})
+
 test('跳帧期间模拟时间不重算，恢复展示时镜头与动画按实际时间平滑更新', () => {
   const ticks = [], camera = [], draws = []
   const field = createField({

@@ -1096,8 +1096,9 @@ export async function startLobby({ canvas, info, sound, initial }) {
     // enqueuing GPU fences for frames that will not be drawn.
     const covered = () => !range.active() && (model.view === 'base' || model.view === 'market')
     if (!covered()) {
+      const start = performance.now()
       draw(0.016)
-      pacer.submitted()
+      pacer.submitted(start)
     }
     statusLine.remove()
     let last = performance.now()
@@ -1107,10 +1108,15 @@ export async function startLobby({ canvas, info, sound, initial }) {
         if (covered()) {
           stage.paintOverlays?.()
           last = now
-        } else if (pacer.available()) {
-          draw(Math.min(0.1, (now - last) / 1000))
-          pacer.submitted()
-          last = now
+        } else {
+          // A slow backdrop should not prevent picking a spawn or logging in.
+          const menu = !range.active() && (model.confirm || model.view === 'settings' || model.key || !model.data.user)
+          const start = performance.now()
+          if (pacer.available(menu ? start : undefined)) {
+            draw(Math.min(0.1, (now - last) / 1000))
+            pacer.submitted(start)
+            last = now
+          }
         }
       }
       requestAnimationFrame(frame)

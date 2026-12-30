@@ -1,21 +1,42 @@
+export const MENU_FRAME_MS = 83
+
 // Do not fill the WebGL command buffer with old camera poses while a slow
 // GPU is still working. Never wait on a fence or skip a simulation tick.
 // Two outstanding frames keep CPU and GPU work overlapped on fast devices.
 export function framePacer(gl, canvas) {
   const pending = []
+  let lastStart, yieldUntil = 0
   function reset() {
     // Context loss invalidates all WebGLSyncs, including those yet to signal.
     pending.length = 0
+    lastStart = undefined
+    yieldUntil = 0
   }
   canvas.addEventListener('webglcontextlost', reset)
-  function available() {
-    if (pending.length < 2) return true
-    const status = gl.clientWaitSync(pending[0], 0, 0)
-    if (status === gl.TIMEOUT_EXPIRED) return false
-    gl.deleteSync(pending.shift())
+  function available(menuTime) {
+    // In menus, drain the previous work before submitting another
+    // background. A driver taking >2 menu intervals per frame can
+    // otherwise starve even a DOM button. Give input one short idle window
+    // per slow submission. Returning to play cancels it immediately.
+    const menu = menuTime !== undefined
+    if (!menu) yieldUntil = 0
+    while (pending.length >= (menu ? 1 : 2)) {
+      const status = gl.clientWaitSync(pending[0], 0, 0)
+      if (status === gl.TIMEOUT_EXPIRED) return false
+      gl.deleteSync(pending.shift())
+    }
+    if (menu) {
+      if (lastStart !== undefined) {
+        const elapsed = menuTime - lastStart
+        if (elapsed > 2 * MENU_FRAME_MS) yieldUntil = menuTime + Math.min(250, elapsed / 2)
+      }
+      lastStart = undefined
+      if (menuTime < yieldUntil) return false
+    }
     return true
   }
-  function submitted() {
+  function submitted(start) {
+    lastStart = start
     if (!gl.fenceSync || pending.length >= 2) return
     const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
     if (fence) pending.push(fence)
