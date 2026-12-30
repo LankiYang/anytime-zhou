@@ -172,6 +172,8 @@ test('两名玩家整件掉落、拾取、局内换穿和撤离，估值与来�
   saveRun(b, pb)
   const result = finishRun(b, pb, true)
   assert.equal(result.value, worth([...found, extra]))
+  assert.equal(result.spent, 0)
+  assert.equal(result.netValue, result.value + result.bonus)
   assert.equal(finishRun(b, pb, true), null)
   assert.deepEqual(
     ids(loadProfile(b).profile),
@@ -190,6 +192,8 @@ test('带入的组合混入新搜获单件后，整件进包、撤离只计新�
   assert.deepEqual(collected(p).sort(), [extra, baseItem].sort())
   const result = finishRun(q, p, true)
   assert.equal(result.value, worth([extra, baseItem]))
+  assert.equal(result.spent, 0)
+  assert.equal(result.netValue, result.value)
   assert.equal(ids(q).length, 6)
 })
 test('旧存档补齐装备编号后再次加载不变，重复编号和错误栏位被拒绝', () => {

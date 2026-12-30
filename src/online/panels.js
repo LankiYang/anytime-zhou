@@ -258,6 +258,11 @@ function results(snapshot, again) {
       ${r.practice ? metric('装备', '已保留') : metric(r.win ? '带出物资估值' : '安全箱新获估值', price(r.value))}
       ${r.practice ? metric('物资', '不带出') : metric('奖金入账', price(credited))}
     </div>
+    ${r.netValue != null ? `<div class="rp-fine rp-net">
+      <strong class="${r.netValue < 0 ? 'rp-lost' : 'rp-rewards'}">估算净收益 ${r.netValue > 0 ? '+' : ''}${num(r.netValue)}</strong>
+      <span>自带消耗与损失 ${num(r.spent)}</span>
+      <small>按物资基础价加奖金计算，未计耐久与买卖差价</small>
+    </div>` : ''}
     ${r.hits || r.shotsFired ? `<div class="rp-fine rp-combat">命中 ${r.hits ?? 0}　·　爆头 ${r.headshots ?? 0}　·　总伤害（含护甲） ${num(r.damageDealt)}　·　击败玩家 ${Math.max(0, r.kills - (r.botKills ?? 0))}　AI 对手 ${r.botKills ?? 0}</div>` : ''}
     ${
       cards

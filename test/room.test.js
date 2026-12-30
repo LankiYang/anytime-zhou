@@ -235,6 +235,8 @@ test('同帧争抢同一格仅一人取得，过期请求和重连不会把保�
     runId,
     win: false,
     value: worth([item]),
+    spent: 2600,
+    netValue: worth([item]) - 2600,
     found: [item],
     reason: 'timeout',
     departed: null,

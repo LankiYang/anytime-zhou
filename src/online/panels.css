@@ -992,6 +992,13 @@
 }
 #online-panel .rp-results .rp-rewards { color: var(--rp-aqua); }
 #online-panel .rp-results .rp-lost { color: #ffc4a3; }
+#online-panel .rp-results .rp-net {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .24em 1.2em;
+  align-items: baseline;
+}
+#online-panel .rp-net strong { font-size: 1.12em; }
 #online-panel .rp-results .rp-combat { margin-bottom: .65em; color: #c1d4dc; }
 #online-panel .rp-results .rp-stats { margin-bottom: .8em; }
 #online-panel .rp-found small { color: var(--rp-gold); }

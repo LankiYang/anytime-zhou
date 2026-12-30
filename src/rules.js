@@ -40,7 +40,7 @@ function contract(name, hint, reward, target, measure) {
 export const contracts = [
   contract('初次返航', '搜获 3 件物资并撤离', 6500, 3, (_, found) => found.length),
   contract('清理管廊', '单局击败 2 名对手并撤离', 12500, 2, p => p.kills),
-  contract('数据回收', '从控制中心带回水文数据库', 21000, 1, (_, found) => Number(found.includes('core'))),
+  contract('数据回收', '带回水文数据库（04 控制中心保险箱）', 21000, 1, (_, found) => Number(found.includes('core'))),
   contract('深度搜索', '搜过 5 个容器后撤离', 17000, 5, p => p.searches),
   contract('高价值运输', '搜获价值达到 35,000 的物资并撤离', 20000, 35000, (_, found) => worth(found)),
 ]

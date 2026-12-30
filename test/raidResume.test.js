@@ -74,3 +74,18 @@ test('有枪可用或买得起基础手枪时不发放', () => {
     assert.ok(!p.relief)
   }
 })
+
+test('借用枪交还后不计入行动损失，整局未搜获时没有虚增净值', () => {
+  for (const win of [false, true]) {
+    const q = broke()
+    const p = newPlayer(q)
+    beginRun(q, p)
+    issueRelief(q, p)
+    assert.equal(p.relief, true)
+    reclaimRelief(p)
+    const report = finishRun(q, p, win)
+    assert.equal(report.spent, 0)
+    assert.equal(report.netValue, 0)
+    assert.equal(q.credits, 0)
+  }
+})

@@ -175,6 +175,8 @@ test('撤离前调整安全箱实时改变风险和奖励，撤离收据、存�
   assert.equal(result.win, true)
   assert.equal(result.value, expected.exposed + expected.safe)
   assert.equal(result.nextMission, 1)
+  assert.equal(result.spent, 0)
+  assert.equal(result.netValue, result.value + expected.cash)
   assert.equal(result.bonus + result.award + result.bounty + result.freight, expected.cash)
   assert.equal(a.profile.credits, credits + expected.cash)
   assert.equal(a.profile.mission, 1)
@@ -199,10 +201,14 @@ test('未撤离只保留安全箱，不支付奖金。自定义训练完全隔�
       assert.equal(packed.haul, undefined)
       assert.deepEqual(result.found, [])
       assert.equal(result.lost, undefined)
+      assert.equal(result.netValue, undefined)
+      assert.equal(result.spent, undefined)
     } else {
       assert.equal(result.lost, packed.haul.exposed)
       assert.deepEqual(result.found, ['watch'])
       assert.equal(result.value, packed.haul.safe)
+      assert.equal(result.spent, 2600)
+      assert.equal(result.netValue, result.value - result.spent)
     }
   }
 })

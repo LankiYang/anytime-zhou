@@ -79,6 +79,8 @@ test('仅部署时拆包首匣，锁定、安全箱和不适配的弹药保留�
   assert.deepEqual(p.secured,['ammo556_3'])
   const result = finishRun(q,p,true)
   assert.deepEqual(result.found,[])
+  assert.equal(result.spent, 1800)
+  assert.equal(result.netValue, -1800)
   assert.ok(!result.recovered.includes('ammo556_2'))
   assert.equal(result.recovered.filter(x=>x==='ammo556_3').length,2)
 })

@@ -212,6 +212,7 @@ export function snapshot(seat, room, batch) {
         win: report.win,
         value: report.value,
         ...(report.overflow ? { overflow: report.overflow } : {}),
+        ...(report.netValue != null ? { netValue: report.netValue, spent: report.spent } : {}),
         ...(report.lost ? { lost: report.lost } : {}),
         ...(report.nextMission != null ? { nextMission: report.nextMission } : {}),
         ...(report.award ? { award: report.award, bounty: report.bounty } : {}),
