@@ -1,7 +1,8 @@
-import test from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, renameSync, copyFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, renameSync, copyFileSync } from 'node:fs'
+import { cleanup } from './fixtures/tempDirectories.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -19,7 +20,7 @@ import { policy, selectLots, priceRange } from '../src/application/tradeRules.js
 const uid = () => randomBytes(16).toString('hex')
 function directory(t) {
   const root = mkdtempSync(join(tmpdir(), 'ssdc-assets-'))
-  t.after(() => rmSync(root, { force: true, recursive: true }))
+  cleanup.add(root)
   return root
 }
 function setup(t) {

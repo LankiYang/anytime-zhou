@@ -27,8 +27,8 @@ export function deployedCopies(p) {
 function reconcileCopies({ p, deployed }) {
   if (!deployed) return
   for (const it of packedCopies(p)) {
-    if (!it.uid) continue
-    if (deployed.has(it.uid)) it.brought = true
+    if (!it.uid && !it.raidOrigin) continue
+    if (it.uid ? deployed.has(it.uid) : it.raidOrigin === p.raidOrigin) it.brought = true
     else delete it.brought
   }
   for (const [key, uid] of Object.entries(p.gearUids)) {

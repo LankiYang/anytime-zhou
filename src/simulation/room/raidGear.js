@@ -1,8 +1,8 @@
 import { arrange, container, insert, metadata, packs, personal, size, storeLoot } from '../../cargo.js'
 import { identify, packedGear } from '../../equipmentCopies.js'
-import { syncRack } from '../../kit.js'
+import { refreshArmor, syncRack } from '../../kit.js'
 import {
-  accessorySlots, armorBonus, baseSlot, compatible, integrity, isGun, parts, socket, wearSlots,
+  accessorySlots, baseSlot, compatible, integrity, isGun, parts, socket, wearSlots,
 } from '../../kitCatalog.js'
 import { inReach } from '../interaction.js'
 import { equipped, resizeMagazine, selectSlot, swapLongGuns } from '../weaponSlots.js'
@@ -89,10 +89,7 @@ function refresh(p, touched, previous) {
   if (wearSlots.some(k => touched.has(k))) {
     // A hit already consumed protection and reduced the gear's condition.
     // Trading equipment only changes the contribution of the replaced piece.
-    const before = armorBonus(previous.gear, previous.condition)
-    const after = armorBonus(p.gear, p.condition)
-    p.maxArmor = p.armorBase + after
-    p.armor = Math.max(0, Math.min(p.maxArmor, p.armor + after - before))
+    Object.assign(p, refreshArmor(previous, p.gear, p.condition, touched))
   }
   if (touched.has('weapon') && touched.has('secondary')) swapLongGuns(p)
   for (const slot of ['weapon', 'secondary', 'sidearm']) {
@@ -115,7 +112,7 @@ const worn = end => end.key === 'equipped'
 const parent = end => worn(end) ? end.slot : end.index
 const changes = [
   'bag', 'secured', 'layout', 'gear', 'gearUids', 'gearFound', 'condition', 'collection',
-  'armor', 'maxArmor', 'slot', 'switchTarget', 'ammo', 'magSize', 'otherAmmo',
+  'armorWear', 'armor', 'maxArmor', 'slot', 'switchTarget', 'ammo', 'magSize', 'otherAmmo',
   'secondaryAmmo', 'reserve', 'rounds', 'magAmmo', 'ammoLevel', 'alternateView', 'moduleOn',
 ]
 

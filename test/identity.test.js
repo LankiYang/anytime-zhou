@@ -1,6 +1,7 @@
-import test from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { cleanup } from './fixtures/tempDirectories.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -9,7 +10,7 @@ import { openIdentity } from '../server/identity.js'
 
 function temp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'spillway-identity-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  cleanup.add(dir)
   const path = join(dir, 'users', 'identity.sqlite')
   function open(options = {}) {
     const service = openIdentity(path, options)

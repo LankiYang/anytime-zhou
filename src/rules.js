@@ -9,6 +9,7 @@ import { rackOf } from './armory.js'
 import { lookOf } from './livery.js'
 
 import {
+  copyPublicLayout,
   items,
   slots,
   worth,
@@ -101,7 +102,7 @@ export const base = () => ({
 export function checkpoint(profile, p) {
   profile.pending = {
     secured: p.secured.slice(),
-    layout: { secured: structuredClone(p.layout.secured) },
+    layout: copyPublicLayout({ secured: p.layout.secured }),
     kills: p.kills,
     gear: p.relief ? { ...gearOf(p), sidearm: 0 } : gearOf(p),
   }
@@ -137,6 +138,7 @@ export function settle(profile, p, win) {
   for (const key of win ? ['bag', 'secured'] : ['secured']) {
     for (const [i, id] of p[key].entries()) {
       const meta = metadata(p.layout?.[key]?.[i], 'raid')
+      delete meta.raidOrigin
       if (!deposit(profile, id, meta)) overflow++
     }
   }

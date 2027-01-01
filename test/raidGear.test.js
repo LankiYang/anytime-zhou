@@ -332,3 +332,21 @@ test('背包和安全箱按实物格互换，锁定和容量不足不改变原�
   assert.deepEqual(box, old)
   assert.deepEqual(a.profile.pending.secured, ['aid'])
 })
+
+test('插板补满后换同级头盔，不丢失防弹衣的插板容量，也不修复实物', () => {
+  const a = player({ helmet: 1, vest: 4 }, ['plate'])
+  const { p } = a
+  const box = a.focus = loot()
+  const max = p.maxArmor
+  resolveContact({ from: { x: 1, z: 0, hits: 0 }, to: p, zone: 'body', points: 30, armorPoints: 32 }, 8)
+  const worn = p.condition.vest
+  assert.ok(worn < 100 && p.armor < max)
+  assert.equal(run(a, { type: 'use', key: 'bag', index: 0 }), 'ok')
+  assert.equal(p.armor, max)
+  const change = { from: 'contents', index: box.contents.indexOf('modhelmet1'), box: box.id, revision: 0, target: 'helmet' }
+  assert.equal(run(a, change, () => false), 'storage')
+  assert.equal(run(a, change), 'ok')
+  assert.equal(p.condition.vest, worn)
+  assert.equal(p.armor, max)
+  assert.equal(p.maxArmor, max)
+})

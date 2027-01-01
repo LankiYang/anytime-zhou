@@ -1,6 +1,7 @@
-import test from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
+import { cleanup } from './fixtures/tempDirectories.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -17,7 +18,7 @@ const world = spillwayWorld()
 function database(t) {
   const dir = mkdtempSync(join(tmpdir(), 'spillway-profiles-'))
   const path = join(dir, 'local.sqlite')
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  cleanup.add(dir)
   const open = () => {
     const db = openProfiles(path)
     t.after(() => db.close())

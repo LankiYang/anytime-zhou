@@ -64,8 +64,9 @@ test('引导只选同步到的普通箱，跳过空箱、失效目标，玩家�
   const box = raid.crates[pin.boxId]
   assert.ok(distance(raid.p, box) >= 15)
   box.available = false
-  guideFirstSearch(raid)
-  assert.equal(raid.waypoint, null)
+  const replacement = guideFirstSearch(raid)
+  assert.ok(replacement && replacement.boxId !== pin.boxId)
+  assert.equal(raid.waypoint, replacement)
   const custom = { x: 0, z: 8 }
   for (const patch of [{ waypoint: custom }, { routeChosen: true }, { profile: { mission: 1 } },
     { trial: true }, { practice: true }, { arena: {} }, { via: custom }, { selectedExit: {} }]) {

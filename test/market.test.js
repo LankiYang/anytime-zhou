@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
+import { cleanup } from './fixtures/tempDirectories.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -51,8 +52,8 @@ function fixture(t) {
   t.after(() => {
     sql.close()
     db.close()
-    rmSync(dir, { recursive: true, force: true })
   })
+  cleanup.add(dir)
   const visit = (name, fn) => db.visit(name, fn)
   const add = (name, item = 'cell', options = {}) =>
     visit(name, (p) => assert.ok(deposit(p, item, { source: 'raid', ...options })))

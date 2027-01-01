@@ -440,11 +440,8 @@ export function equipLoot(p, i, target) {
   const grids = packs(draft)
   if (!arrange(grids) && !arrange(grids, true)) return '换装后空间不足，请先腾出背包格子'
   if (wearSlots.includes(k)) {
-    const before = armorBonus(p.gear, p.condition)
     const condition = { ...p.condition, [k]: integrity(origin.condition) }
-    const after = armorBonus(gear, condition)
-    p.maxArmor = p.armorBase + after
-    p.armor = Math.max(0, Math.min(p.maxArmor, p.armor + after - before))
+    Object.assign(p, refreshArmor(p, gear, condition, [k]))
     p.condition = condition
   }
   if (type === 'weapon' || type === 'mag' || k === 'sidearm')
@@ -486,6 +483,17 @@ export function finishKit(q, p, win) {
     }
   return { value, status: status.join('　'), found: foundOnBody(p) }
 }
+// Replacing one piece resets only that piece's in-raid wear. Plates can
+// refill the missing capacity of the other piece without repairing it.
+export function refreshArmor(p, gear, condition, touched) {
+  const before = armorBonus(p.gear, p.condition)
+  const after = armorBonus(gear, condition)
+  const wear = { ...p.armorWear }
+  for (const k of touched) delete wear[k]
+  const maxArmor = p.armorBase + after + (wear.vest ?? 0) + (wear.helmet ?? 0)
+  return { armorWear: wear, maxArmor, armor: Math.max(0, Math.min(maxArmor, p.armor + after - before)) }
+}
+
 export function wearCost(p, spent) {
   if (!spent) return
   const before = armorBonus(p.gear, p.condition)

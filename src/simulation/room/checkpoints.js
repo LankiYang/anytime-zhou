@@ -72,6 +72,7 @@ export function checkpointInteraction(seat, msg, boxes, persist, apply) {
     'reload',
     'reloadEmpty',
     'reloadTime',
+    'armorWear',
     'armor',
     'maxArmor',
     'meds',

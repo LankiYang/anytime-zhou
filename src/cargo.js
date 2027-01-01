@@ -39,6 +39,14 @@ export function personalCapacity(
     .slice(0, 3)
     .reduce((n, d) => n + slotCount(d), 0)
 }
+// Room-only provenance must stay out of saves and client snapshots.
+export function copyPublicLayout(layout) {
+  const copy = structuredClone(layout)
+  for (const key of ['bag', 'secured'])
+    for (const pos of copy[key] ?? []) if (pos) delete pos.raidOrigin
+  return copy
+}
+
 // A position records the identity of *one* copy. Never copy its old grid
 // coordinates when it changes ownership, e.g. to a market listing or inbox.
 export function metadata(pos, fallback = 'legacy') {
@@ -48,6 +56,7 @@ export function metadata(pos, fallback = 'legacy') {
   if (pos?.attached) meta.attached = structuredClone(pos.attached)
   if (integrity(pos?.condition) < 100) meta.condition = pos.condition
   if (pos?.brought) meta.brought = true
+  if (pos?.raidOrigin) meta.raidOrigin = pos.raidOrigin
   if (pos?.uid !== undefined) meta.uid = pos.uid
   return meta
 }

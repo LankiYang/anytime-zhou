@@ -1,3 +1,4 @@
+import { copyPublicLayout } from '../../cargo.js'
 import { raidProgress } from '../../rules.js'
 import { slotSkin, visibleSkins } from '../../content/weaponSkins.js'
 import { ledgeContact } from '../traversal.js'
@@ -258,6 +259,7 @@ export function snapshot(seat, room, batch) {
     containers,
     self: {
       ...publicActor(p, room.tick, true),
+      gunShots: p.gunShots ?? 0,
       ...stats,
       ...(!room.arena && !seat.practice && { haul: liveHaul(seat) }),
       ...(p.relief && { relief: true }),
@@ -332,7 +334,7 @@ export function snapshot(seat, room, batch) {
       ...visibleSkins(p),
       bag: p.bag.slice(),
       secured: p.secured.slice(),
-      layout: structuredClone(p.layout),
+      layout: copyPublicLayout(p.layout),
     },
     search: searchView(focus),
   }

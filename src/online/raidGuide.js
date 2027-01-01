@@ -38,8 +38,10 @@ export function guideFirstSearch(raid, searching = false) {
   }
   if (firstSearch) {
     const box = raid.crates[firstSearch.boxId]
-    if (raid.waypoint !== firstSearch || !box?.available || distance(p, box) > 100) cancelFirstSearch(raid)
-    return
+    if (raid.waypoint !== firstSearch) return cancelFirstSearch(raid)
+    if (box?.available && distance(p, box) <= 100) return
+    // Other players can empty the marked case. Keep manual cancellation final.
+    raid.waypoint = raid.firstSearch = undefined
   }
   raid.firstSearch = null
   const choices = raid.caseIndex.around(p, 90)

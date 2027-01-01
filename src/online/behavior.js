@@ -55,8 +55,8 @@ export function observeMatch(emit = record) {
       moved = true
       emit('moved')
     }
-    if (!fired && p.shotsFired > 0) { fired = true; emit('fired') }
-    if (!searched && (s.search || p.searches > 0)) { searched = true; emit('searched') }
+    if (!fired && p.gunShots > 0) { fired = true; emit('fired') }
+    if (!searched && p.searches > 0) { searched = true; emit('searched') }
     if (!moved && !previous) previous = {x:p.x,z:p.z}
   }
 }

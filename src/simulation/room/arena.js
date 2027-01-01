@@ -26,6 +26,7 @@ export function applyArenaLoadout(p, preset) {
   p.precise = false
   p.slideDir = { x: 0, z: 0 }
   p.condition = { helmet: 100, vest: 100 }
+  p.armorWear = {}
   p.armorBase = 0
   const prot = armorBonus(gear, p.condition)
   p.armor = prot

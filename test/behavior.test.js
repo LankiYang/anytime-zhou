@@ -1,8 +1,9 @@
-import test from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
+import { cleanup } from './fixtures/tempDirectories.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openBehavior } from '../server/behavior.js'
@@ -13,7 +14,7 @@ const user={id:'private-id',toy:true}
 const event=(stage,seq,game='')=>({stage,seq,game,elapsed:80,mode:game?'raid':'',reason:''})
 function temp(t){
   const dir=mkdtempSync(join(tmpdir(),'behavior-'))
-  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  cleanup.add(dir)
   return dir
 }
 test('同一局跨页重连、重复投递只计一次，不保留昵称、账号原文或未知字段',t=>{
@@ -51,7 +52,9 @@ test('准备、换边和重连不制造首次移动，开火、搜索和结算�
   state.arena.phase='prep';watch(state);state.self.x=28
   state.arena.phase='fight';watch(state)
   assert.deepEqual(seen,['entered'])
-  state.self.x++;state.self.shotsFired=1;state.search={};watch(state);watch(state)
+  state.self.x++;state.self.shotsFired=1;state.search={};watch(state)
+  assert.deepEqual(seen,['entered','moved'])
+  state.self.gunShots=1;state.self.searches=1;watch(state);watch(state)
   state.finished=true;state.result={win:true};watch(state);watch(state)
   assert.deepEqual(seen,['entered','moved','fired','searched','finished'])
 })

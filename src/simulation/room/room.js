@@ -66,6 +66,7 @@ export function createRoom({
     throw Error('invalid room limits')
   const { map, solids } = world
   const { manifest, boxes } = arena ? { manifest: null, boxes: [] } : world.populate(seed)
+  let nextOrigin = 0
   const seats = new Map(),
     squads = new Map(),
     roster = [],
@@ -153,6 +154,10 @@ export function createRoom({
     if (arenaCtrl) p.runId = JSON.stringify([id, actor]) + '/arena'
     else beginRun(profile, p, JSON.stringify([id, actor]), map)
     if (!practice && !arenaCtrl && !member?.raider) issueRelief(profile, p)
+    // Room-local numbers never contain account identifiers.
+    p.raidOrigin = ++nextOrigin
+    for (const pos of [...p.layout.bag, ...p.layout.secured])
+      if (pos.brought && !pos.uid) pos.raidOrigin = p.raidOrigin
     const seat = {
       before,
       practice,

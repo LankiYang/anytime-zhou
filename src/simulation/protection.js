@@ -38,6 +38,8 @@ export function applyImpact(p, { zone = 'body', points, armorPoints, ammoLevel }
     // armorBonus rounds up. Rounding down here is its exact inverse for
     // every catalog entry (all have at most 100 points).
     const left = physical - (armorLoss - extra)
+    p.armorWear ??= {}
+    p.armorWear[slot] = (p.armorWear[slot] ?? 0) + armorLoss - extra
     p.condition ??= {}
     p.condition[slot] = Math.floor(left * 100 / protection[slot][tier])
   }

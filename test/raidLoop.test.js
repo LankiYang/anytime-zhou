@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { observeMatch } from '../src/online/behavior.js'
 import { lootChoices } from '../src/online/lootChoices.js'
 import { shortRaid, visible } from './fixtures/raidLoop.js'
 import { storeLoot, worth } from '../src/cargo.js'
@@ -514,4 +515,71 @@ test('新档连败且不卖初始库存，先用当期零售价配枪，最后�
   }
   assert.deepEqual(path, ['rifle', 'rifle', 'rifle', 'pistol', 'pistol', 'loan'])
   assert.equal(profile.credits, opening - spent)
+})
+
+test('转交消耗品按接收者计算，安全箱与重连战报一致，原主捡回不重复计奖', () => {
+  for (const mode of ['extract', 'secure', 'return']) {
+    const { start, step, room } = shortRaid({ exit: true })
+    const { profile } = loadProfile()
+    profile.prepared = ['aid']
+    const a = start('A', profile), b = start('B')
+    step()
+    function handOver(from, to) {
+      const box = act(step, from, 'swap', {
+        inventory: from.read().self.inventory, src: { key: 'bag', index: 0 }, dst: { key: 'ground' },
+      }).search.id
+      const state = act(step, to, 'open', { box })
+      return act(step, to, 'gather', visible(state)).self
+    }
+    const received = handOver(a, b)
+    assert.equal(received.haul.exposed, worth(['aid']))
+    assert.equal(received.haul.progress, 1)
+    assert.equal(received.searches, 0)
+    assert.equal(JSON.stringify(received.layout).includes('raidOrigin'), false)
+    if (mode === 'return') {
+      const back = handOver(b, a)
+      assert.equal(back.haul.progress, 0)
+      assert.equal(back.layout.bag[0].brought, true)
+    }
+    if (mode === 'secure') {
+      act(step, b, 'secure', { inventory: received.inventory, index: 0 })
+      assert.equal(JSON.stringify(b.profile.pending).includes('raidOrigin'), false)
+      act(step, b, 'abandon')
+    }
+    step(EXIT_SECONDS * TICK_HZ)
+    const result = b.read().result
+    assert.deepEqual(result.found, mode === 'return' ? [] : ['aid'])
+    assert.equal(result.spent, mode === 'secure' ? 2600 : 0)
+    assert.deepEqual(room.connect('B').read().result, result)
+    assert.equal(JSON.stringify(b.profile).includes('raidOrigin'), false)
+  }
+})
+
+test('房间埋点忽略地面拾取和挥刀，实际开火与搜箱各计一次', () => {
+  const { start, step } = shortRaid()
+  const { profile } = loadProfile()
+  profile.prepared = ['aid']
+  const a = start('A', profile), b = start('B')
+  const events = []
+  const watch = observeMatch(stage => events.push(stage))
+  step()
+  watch(b.read())
+  const box = act(step, a, 'swap', {
+    inventory: 0, src: { key: 'bag', index: 0 }, dst: { key: 'ground' },
+  }).search.id
+  watch(act(step, b, 'open', { box }))
+  watch(act(step, b, 'gather', visible(b.read())))
+  for (const slot of [1, 0]) {
+    act(step, b, 'switch', { slot })
+    step(60)
+    assert.equal(b.read().self.slot, slot)
+    act(step, b, 'fire', { yaw: 0, pitch: 0 })
+    step(60)
+    watch(b.read())
+    assert.deepEqual(events, slot === 1 ? ['entered'] : ['entered', 'fired'])
+  }
+  watch(act(step, b, 'open', { box: 'supply' }))
+  step(10)
+  watch(b.read())
+  assert.deepEqual(events, ['entered', 'fired', 'searched'])
 })
